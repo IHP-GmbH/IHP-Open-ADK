@@ -70,6 +70,7 @@ __all__ = [
     "ACCEPTED_FORMAT_VERSIONS",
     "DERIVED_BLOCKS",
     "KNOWN_INTERFACE_TYPES",
+    "KNOWN_ORIENTATIONS",
     "MEMBER_SINCE",
     "SOURCE_KEY_SINCE",
     "KNOWN_UNITS",
@@ -142,7 +143,7 @@ DERIVED_BLOCKS = ("technologies", "connection_stacks", "components",
 #: distribution version too (``pyproject.toml`` reads it from here), so a consumer
 #: that installed the package and one that vendored the file agree on the number.
 #: Bumped under the same policy as everything else (docs/VERSION_POLICY.md).
-__version__ = "1.29.0"
+__version__ = "1.30.0"
 
 #: The closed ``interfaces[].type`` vocabulary (spec validation rule 4). One list
 #: lives in four places -- here, ``schemas/chiplet.schema.json``, the spec prose
@@ -155,6 +156,16 @@ __version__ = "1.29.0"
 #: manifest's ``sbump_sac305``); producers emit it only from format 1.1.
 KNOWN_INTERFACE_TYPES = ("micro_bump", "copper_pillar", "tsv", "wire_bond",
                          "solder_bump")
+
+#: The closed ``components[].orientation`` vocabulary: the two values the
+#: coordinate frame contract (2.4) defines. ``face_down`` is not one of them;
+#: flip-chip mounting is written ``flip_chip``. This reader carries any other
+#: string as written and reports it on ``on_warn`` at parse; a consumer that
+#: cannot place a die with an unknown orientation refuses it, and this tuple is
+#: exported so it can. Its three machine-readable copies (here,
+#: ``schemas/chiplet.schema.json`` and the C++ ``kKnownOrientations``) are
+#: compared by conformance/test_orientation_vocabulary.py.
+KNOWN_ORIENTATIONS = ("face_up", "flip_chip")
 
 #: Per closed vocabulary, the members added after 1.0 and the format minor that
 #: added each. A member absent from its map is since 1.0, which is why the map
@@ -1083,6 +1094,23 @@ def _note_unknown_vocabulary(
     """
     if on_warn is None:
         return
+    comps = data.get("components") if isinstance(data, dict) else None
+    if isinstance(comps, list):
+        for comp in comps:
+            if not isinstance(comp, dict):
+                continue
+            # Any present value outside the set, a non-string included: the
+            # schema refuses one, and read as absent it would place the die
+            # face_up with no word.
+            orientation = comp.get("orientation")
+            if orientation is not None and orientation != "" and \
+                    orientation not in KNOWN_ORIENTATIONS:
+                on_warn(
+                    f"component {comp.get('id')}: orientation {orientation!r} "
+                    f"is neither face_up nor flip_chip, the two values the "
+                    f"format defines (coordinate frame contract 2.4). The value "
+                    f"is kept as written. Write face_up or flip_chip; face_down "
+                    f"is written flip_chip.")
     ifaces = data.get("interfaces") if isinstance(data, dict) else None
     if not isinstance(ifaces, list):
         return
