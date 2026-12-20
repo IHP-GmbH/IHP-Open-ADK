@@ -129,7 +129,7 @@ SOURCE_FORMAT_VERSION = "1.1"
 #: the code path for that major exists, never a wish. Every stamp above must be
 #: READABLE here, same major and a minor at or below the floor (conformance
 #: asserts it): what this reader writes has to be something it can read back.
-ACCEPTED_FORMAT_VERSIONS = ("1.5",)
+ACCEPTED_FORMAT_VERSIONS = ("1.6",)
 
 #: The top-level blocks a source document never carries. Each one is DERIVED
 #: from the ``system`` block by the source's finalizer into the assembly document,
@@ -143,7 +143,7 @@ DERIVED_BLOCKS = ("technologies", "connection_stacks", "components",
 #: distribution version too (``pyproject.toml`` reads it from here), so a consumer
 #: that installed the package and one that vendored the file agree on the number.
 #: Bumped under the same policy as everything else (docs/VERSION_POLICY.md).
-__version__ = "1.31.0"
+__version__ = "1.35.0"
 
 #: The closed ``interfaces[].type`` vocabulary (spec validation rule 4). One list
 #: lives in four places -- here, ``schemas/chiplet.schema.json``, the spec prose
@@ -201,6 +201,8 @@ SOURCE_KEY_SINCE: Dict[str, str] = {
     "system.rails[].width_um": "1.5",
     "system.rails[].amps": "1.5",
     "system.rails[].current_density_ma_per_um": "1.5",
+    "system.macros": "1.6",
+    "requires_reader": "1.6",
 }
 
 #: The keys a rail states its routing requirement with (format 1.5), in the
@@ -691,7 +693,8 @@ def _vocabulary_members(data: Any):
 
 def _source_keys(data: Any):
     """Yield the path of every :data:`SOURCE_KEY_SINCE` key ``data`` writes,
-    in the map's order. Each path is a root key of a source or
+    in the map's order. Each path is a root key of a source,
+    ``system.<list>``, a system list that holds an item, or
     ``system.<list>[].<key>``, a key of any item of that list.
 
     Malformed containers are skipped here; the structural rules refuse them.
@@ -702,6 +705,10 @@ def _source_keys(data: Any):
     for path in SOURCE_KEY_SINCE:
         if "." not in path:
             if path in data:
+                yield path
+            continue
+        if "[]." not in path:
+            if system.get(path[len("system."):]):
                 yield path
             continue
         items, key = path[len("system."):].split("[].")
