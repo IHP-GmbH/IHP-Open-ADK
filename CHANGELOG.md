@@ -6,6 +6,11 @@ match the latest released entry.
 
 ## Unreleased
 
+- The built-in registry gains the root `CARRIER_TECHNOLOGY`, the technology
+  package a new assembly takes when none is named. It points at the same
+  checkout as `INTERPOSER_PDK`. To use another carrier by default, set the root
+  in your own registry layer (`$XDG_CONFIG_HOME/adk-tools/registry.json` or
+  `$ADK_REGISTRY_DIR/registry.json`).
 - `openroad/chiplet2dbx.py` places a `gds_origin` die by its anchor. It used
   to put the outline's centre at the die's `position`, which holds only when
   the GDS origin is the outline's centre: Metal_Test.gds is 31.202 um off in
