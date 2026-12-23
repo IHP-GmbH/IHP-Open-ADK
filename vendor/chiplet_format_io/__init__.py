@@ -73,6 +73,8 @@ __all__ = [
     "KNOWN_ORIENTATIONS",
     "MEMBER_SINCE",
     "SOURCE_KEY_SINCE",
+    "DESIGN_KEY_SINCE",
+    "CARRIER_DEVICE_TYPE",
     "KNOWN_UNITS",
     "check_member_since",
     "content_format_floor",
@@ -129,7 +131,7 @@ SOURCE_FORMAT_VERSION = "1.1"
 #: the code path for that major exists, never a wish. Every stamp above must be
 #: READABLE here, same major and a minor at or below the floor (conformance
 #: asserts it): what this reader writes has to be something it can read back.
-ACCEPTED_FORMAT_VERSIONS = ("1.6",)
+ACCEPTED_FORMAT_VERSIONS = ("1.7",)
 
 #: The top-level blocks a source document never carries. Each one is DERIVED
 #: from the ``system`` block by the source's finalizer into the assembly document,
@@ -143,7 +145,7 @@ DERIVED_BLOCKS = ("technologies", "connection_stacks", "components",
 #: distribution version too (``pyproject.toml`` reads it from here), so a consumer
 #: that installed the package and one that vendored the file agree on the number.
 #: Bumped under the same policy as everything else (docs/VERSION_POLICY.md).
-__version__ = "1.40.0"
+__version__ = "1.41.0"
 
 #: The closed ``interfaces[].type`` vocabulary (spec validation rule 4). One list
 #: lives in four places -- here, ``schemas/chiplet.schema.json``, the spec prose
@@ -204,6 +206,24 @@ SOURCE_KEY_SINCE: Dict[str, str] = {
     "system.macros": "1.6",
     "requires_reader": "1.6",
 }
+
+#: Per key of a DESIGN document, one with no ``system`` block, added after 1.0:
+#: the format minor that added it, by its path. The rule is
+#: :data:`SOURCE_KEY_SINCE`'s: a document stamped below the minor is refused, and
+#: a writer never stamps below it (:func:`content_format_floor`). Schema data
+#: first; conformance/test_member_since.py holds this map and the C++
+#: ``kDesignKeySince`` to the ``x-since`` of the properties.
+DESIGN_KEY_SINCE: Dict[str, str] = {
+    "components[].device": "1.7",
+    "components[].params": "1.7",
+    "technologies.<id>.package_revision": "1.7",
+}
+
+#: The type of a component that is a device on the carrier (format 1.7), placed
+#: from the carrier's technology package. It alone takes the keys
+#: :data:`CARRIER_DEVICE_KEYS`, and it takes both.
+CARRIER_DEVICE_TYPE = "carrier_macro"
+CARRIER_DEVICE_KEYS = ("device", "params")
 
 #: The keys a rail states its routing requirement with (format 1.5), in the
 #: order a rail writes them: a width in um, or a current in A with the density
@@ -718,6 +738,33 @@ def _source_keys(data: Any):
             yield path
 
 
+def _design_keys(data: Any):
+    """Yield the path of every :data:`DESIGN_KEY_SINCE` key ``data`` writes.
+    Malformed containers are skipped here; the structural rules refuse them."""
+    if not isinstance(data, dict):
+        return
+    comps = data.get("components")
+    for comp in comps if isinstance(comps, list) else ():
+        for key in CARRIER_DEVICE_KEYS:
+            if isinstance(comp, dict) and key in comp:
+                yield f"components[].{key}"
+    if any("package_revision" in tech for _, tech in _technologies(data)):
+        yield "technologies.<id>.package_revision"
+
+
+def _technologies(data: Dict[str, Any]):
+    """Every technology record of a design with where it is: those of
+    ``technologies`` and the interconnect's own."""
+    techs = data.get("technologies")
+    for ident, tech in techs.items() if isinstance(techs, dict) else ():
+        if isinstance(tech, dict):
+            yield f"technologies.{ident}", tech
+    interconnect = data.get("interconnect")
+    tech = interconnect.get("technology") if isinstance(interconnect, dict) else None
+    if isinstance(tech, dict):
+        yield "interconnect.technology", tech
+
+
 def _left_to_placement(data: Any):
     """Yield what a source leaves to placement (:data:`UNPLACED_SINCE`), each
     as a refusal names it. Nothing for an assembly; malformed containers are
@@ -740,7 +787,7 @@ def _left_to_placement(data: Any):
 
 
 def content_format_floor(data: Any) -> Optional[str]:
-    """The lowest format minor that can carry every member and every source key
+    """The lowest format minor that can carry every member and every key
     ``data`` uses, and whatever a source leaves to placement.
 
     ``None`` when none postdates 1.0. A writer stamps at least this, so a
@@ -750,6 +797,7 @@ def content_format_floor(data: Any) -> Optional[str]:
     floors = [MEMBER_SINCE.get(field, {}).get(member)
               for field, member in _vocabulary_members(data) if isinstance(member, str)]
     floors += [SOURCE_KEY_SINCE[path] for path in _source_keys(data)]
+    floors += [DESIGN_KEY_SINCE[path] for path in _design_keys(data)]
     if next(_left_to_placement(data), None) is not None:
         floors.append(UNPLACED_SINCE)
     best = max(filter(None, map(parse_format_version, floors)), default=None)
@@ -973,6 +1021,119 @@ def _positive_finite(value: Any) -> bool:
         return False
 
 
+def _text(value: Any) -> bool:
+    return isinstance(value, str) and bool(value)
+
+
+def _finite(value: Any) -> bool:
+    # bool is an int to Python, and never a parameter's value.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an int too large for a float
+        return False
+
+
+def _validate_carrier_devices(data: Dict[str, Any], version: str) -> None:
+    """The carrier devices of a design (format 1.7): what each states, that no
+    other component states it, and which package revision the values were read
+    from. The C++ reader says the same sentences;
+    conformance/fixtures/carrier_device_cases.json holds the two together."""
+    comps = data.get("components") or []
+    for comp in comps:
+        _validate_carrier_device(comp)
+    for where, tech in _technologies(data):
+        if "package_revision" in tech and not _text(tech["package_revision"]):
+            raise ChipletFormatError(f"{where}: package_revision must be a non-empty text")
+    for path in _design_keys(data):
+        if below_minor(version, DESIGN_KEY_SINCE[path]):
+            raise ChipletFormatError(
+                f"{path} is format {DESIGN_KEY_SINCE[path]}; this document is stamped "
+                f"{version!r}, and a key may not be written below the minor that adds "
+                f"it (docs/VERSION_POLICY.md, \"What bumps what\")")
+    device = next((comp for comp in comps if comp["type"] == CARRIER_DEVICE_TYPE), None)
+    if device is not None:
+        _validate_device_package(data, comps, f"component {device['id']}")
+
+
+def _validate_carrier_device(comp: Dict[str, Any]) -> None:
+    where = f"component {comp['id']}"
+    if comp["type"] != CARRIER_DEVICE_TYPE:
+        for key in CARRIER_DEVICE_KEYS:
+            if key in comp:
+                raise ChipletFormatError(f"{where}: the key {key} belongs to a carrier_macro, and "
+                                         f"this component is a {comp['type']}")
+        return
+    if "device" not in comp:
+        raise ChipletFormatError(
+            f"{where}: a carrier_macro names its device. Add the key device, with a name from the "
+            f"carrier_devices list of the carrier's technology package")
+    if not _text(comp["device"]):
+        raise ChipletFormatError(f"{where}: device must be a non-empty text, the device's name in "
+                                 f"the carrier's technology package")
+    if "params" not in comp:
+        raise ChipletFormatError(
+            f"{where}: a carrier_macro states the values its device is drawn with. Add the key "
+            f"params, or params: {{}} for a device with no parameters")
+    params = comp["params"]
+    if not isinstance(params, dict) or not all(_text(name) for name in params):
+        raise ChipletFormatError(f"{where}: params must map each parameter name to a number")
+    for name, value in params.items():
+        if not _finite(value):
+            raise ChipletFormatError(f"{where}: params.{name} must be a finite number, written "
+                                     f"without quotes")
+    if comp.get("anchor") != "bbox_center":
+        raise ChipletFormatError(f"{where}: a carrier_macro is placed by its centre. Write anchor: "
+                                 f"bbox_center")
+
+
+def _refuse_repeated_params(text: str, data: Any) -> None:
+    """Refuse a carrier_macro whose ``params`` states a value twice. PyYAML has
+    kept the last by the time ``data`` exists, so it is read off the nodes, and
+    only for a design that has a carrier_macro."""
+    comps = data.get("components") if isinstance(data, dict) else None
+    if not isinstance(comps, list) or not any(
+            isinstance(comp, dict) and comp.get("type") == CARRIER_DEVICE_TYPE for comp in comps):
+        return
+    root = yaml.compose(text, Loader=yaml.SafeLoader)
+    nodes = dict((key.value, value) for key, value in root.value)["components"]
+    for comp, node in zip(comps, nodes.value):
+        if not isinstance(comp, dict) or comp.get("type") != CARRIER_DEVICE_TYPE:
+            continue
+        for key, params in node.value:
+            if key.value != "params" or not isinstance(params, yaml.MappingNode):
+                continue
+            seen = set()
+            for name, _ in params.value:
+                if name.value in seen:
+                    raise ChipletFormatError(f"component {comp.get('id')}: params states "
+                                             f"{name.value} twice. Keep one of the two")
+                seen.add(name.value)
+
+
+def _validate_device_package(data: Dict[str, Any], comps: List[Dict[str, Any]],
+                             where: str) -> None:
+    """The package the design's carrier devices were read from: that of its one
+    interposer's technology, at the revision the technology's record states."""
+    carriers = [comp for comp in comps if comp["type"] == "interposer"]
+    if len(carriers) != 1:
+        raise ChipletFormatError(f"{where}: a carrier_macro sits on the interposer, so the design "
+                                 f"needs exactly one component of type interposer; it has "
+                                 f"{len(carriers)}")
+    tech = carriers[0].get("technology")
+    record = (data.get("technologies") or {}).get(tech) if _text(tech) else None
+    if not isinstance(record, dict):
+        raise ChipletFormatError(
+            f"{where}: a carrier_macro is read from the technology package of the interposer, so "
+            f"interposer {carriers[0]['id']} must name a technology that technologies lists")
+    if "package_revision" not in record:
+        raise ChipletFormatError(
+            f"{where}: its values were read from the carrier's technology package, so "
+            f"technologies.{tech} must state which one. Add the key package_revision, the revision "
+            f"in that package's technology.json")
+
+
 def _validate_unplaced(unplaced: Any, system: Dict[str, Any]) -> None:
     """The root ``unplaced`` block (format 1.3): the external entries no edge
     carries yet. Its line grammar and what each entry names are the source
@@ -1038,6 +1199,8 @@ def _validate(data: Dict[str, Any], *, allow_intermediate: bool,
                 raise ChipletFormatError(
                     f"component {comp.get('id')!r} missing required 'type'"
                 )
+    if not source:
+        _validate_carrier_devices(data, version)
 
     _validate_interfaces(data.get("interfaces"))
     _validate_pad_usage(data.get("interfaces"), comps)
@@ -1243,6 +1406,7 @@ def loads(text: str, *, allow_intermediate: bool = False, validate: bool = True,
     # One pass over the text. Cheap, and it is the only place the repeat is
     # visible: `data` above has already resolved it away.
     _scan_top_level(text)
+    _refuse_repeated_params(text, data)
     # At PARSE, deliberately outside the gate below: an unrecognised member of a
     # closed vocabulary is news for every caller, and the caller most likely to
     # meet one is the orchestrator that passed validate=False.
