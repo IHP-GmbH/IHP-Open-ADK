@@ -7,9 +7,9 @@ the chiplet-spec repository (`reference/python/chiplet_format_io/__init__.py`).
 Same vendoring pattern the other ecosystem consumers use. Only `__init__.py` is
 vendored; the package's other modules stay out until something here reads them.
 
-Currently vendored: reader 1.39.0, from chiplet-spec dev
-at `3f5de14` (`vendor/chiplet_format_io/__init__.py` sha256 `b4f06737...`),
-the dev commit that carries reader release 1.39.0.
+Currently vendored: reader 1.40.0, from chiplet-spec dev
+at `744c30d` (`vendor/chiplet_format_io/__init__.py` sha256 `bdca2782...`),
+the dev commit that carries reader release 1.40.0.
 
 Do not edit here. To update: copy the file from chiplet-spec verbatim, move the
 pin above with it, and verify the checksum matches. `tests/test_chiplet2dbx.py`
