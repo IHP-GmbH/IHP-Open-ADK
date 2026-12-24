@@ -47,8 +47,8 @@ A reader that cannot read part of a document above its accepted minor raises
 ``DieContractIncomplete``, a ``DieContractError`` subclass, so it lands in the
 refusal branch and is reported REFUSED, exit 1, not UNDECIDABLE with cause
 ``coverage_incomplete``. That fails closed; mapping it to the third outcome is
-a separate change. A document above the reader's accepted minor (1.2 at revision
-4, 1.3 at revision 5) is read element by element, so an unknown key there is ADMITTED, exit 0, with the
+a separate change. A document above the reader's accepted minor is read element
+by element, so an unknown key there is ADMITTED, exit 0, with the
 reader's warning collected into ``report["warnings"]``: that warning is the
 reader's answer for the minor, not a strict failure downgraded here.
 
@@ -104,10 +104,12 @@ PROFILES = ("legacy", "strict")
 #: Strict admission revisions (STRICT_ADMISSION_API_VERSION) this check accepts.
 #: Revision 4 accepts the die contract minor 1.2, which adds the die's
 #: supply_domains, and reads the terminal port identity; revision 3 would read a
-#: 1.2 contract element by element and ignore its supply_domains. Revision 5
-#: accepts the minor 1.3, where a supply domain may state its current, and gives
-#: every earlier contract the answer revision 4 gives. Two revisions only until
-#: the installed reader is revision 5; the set then closes to {5}.
+#: 1.2 contract element by element and ignore its supply_domains.
+#: Revision 5 accepts the minor 1.3, where a supply domain may state its
+#: current; a contract at 1.2 or below keeps its verdict. On a 1.3 contract the
+#: two differ: revision 4 ignores the current with a warning, revision 5 checks
+#: it. Revision 4 is accepted only until the installed reader is
+#: chiplet-format-io 1.43.0.
 SUPPORTED_REVISIONS = frozenset({4, 5})
 
 #: Component types strict admission checks. A die output contract binds ONE
@@ -219,8 +221,7 @@ def load_admission():
     # Package versions alone span older, weaker admission implementations, so
     # the check selects the strict submodule's revision instead. It is a SET,
     # not a floor: a verdict moves between revisions, so accepting two is
-    # accepting two answers for the same bytes, and is right only while the
-    # installed reader moves from one to the next. This is compatibility
+    # accepting two answers for the same bytes. This is compatibility
     # selection, not independent reader qualification. The type guard is not
     # redundant with the membership test: an int subclass compares equal while
     # being another type, and a bool must not inherit acceptance from any
