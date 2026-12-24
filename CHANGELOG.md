@@ -6,6 +6,9 @@ match the latest released entry.
 
 ## Unreleased
 
+- `checks/assembly_admission.py --profile strict` also takes the reader with
+  strict admission API revision 5 (`chiplet-format-io` 1.43.0). It reads die
+  contract 1.3, where a supply domain may state its current.
 - The built-in registry gains the root `CARRIER_TECHNOLOGY`, the technology
   package a new assembly takes when none is named. It points at the same
   checkout as `INTERPOSER_PDK`. To use another carrier by default, set the root

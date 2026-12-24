@@ -116,7 +116,7 @@ _REVISION = min(adm.SUPPORTED_REVISIONS)
 
 @pytest.mark.parametrize("capability",
                          [None, 0, False, True, 1, 2, 3, str(_REVISION),
-                          _REVISION + 1, float(_REVISION), _CapabilityInt(_REVISION)])
+                          max(adm.SUPPORTED_REVISIONS) + 1, float(_REVISION), _CapabilityInt(_REVISION)])
 def test_incompatible_strict_api_is_tooling_unknown_before_schema(
         tmp_path, monkeypatch, capability):
     """Synthetic reader hooks: missing/wrong capability never reaches admission.
@@ -161,11 +161,13 @@ def test_incompatible_strict_api_is_tooling_unknown_before_schema(
     assert adm.admit_assembly(assembly, tmp_path, profile="legacy")["exit_code"] == 0
     assert calls == []
 
-    contract.STRICT_ADMISSION_API_VERSION = _REVISION
-    report = adm.admit_assembly(assembly, tmp_path, profile="strict")
-    assert report["outcome"] == adm.OUTCOME_ADMITTED
-    assert report["exit_code"] == 0
-    assert calls == ["schema", "admit"]
+    for revision in sorted(adm.SUPPORTED_REVISIONS):
+        calls.clear()
+        contract.STRICT_ADMISSION_API_VERSION = revision
+        report = adm.admit_assembly(assembly, tmp_path, profile="strict")
+        assert report["outcome"] == adm.OUTCOME_ADMITTED
+        assert report["exit_code"] == 0
+        assert calls == ["schema", "admit"]
 
 
 # ---------------------------------------------------------------------------
@@ -434,6 +436,24 @@ def test_a_1_2_contract_with_supply_domains_is_admitted_and_1_1_carrying_them_is
     assert report["outcome"] == adm.OUTCOME_REFUSED, report["reasons"]
     assert adm.exit_code(report) == report["exit_code"] == 1
     assert "supply_domain" in report["reasons"][0]
+
+
+@needs_strict
+def test_a_current_is_read_in_a_1_3_contract_and_refused_in_a_1_2_one(tmp_path):
+    """The verdict that moved at revision 5. It accepts the 1.3 minor, where a
+    supply domain may state its current. Revision 4 reads such a contract
+    element by element: admitted too, but with a warning, the current ignored."""
+    domains = {"vss": {"volts": 0, "avg_amps": 0.2, "basis": "assumed"}}
+    reports = {}
+    for version in ("1.3", "1.2"):
+        folder = tmp_path / version
+        contract = make_bundle(folder, version=version, ports=True, supply_domains=domains)
+        reports[version] = adm.admit_assembly(
+            assembly_of(make_component(folder, contract)), folder, profile="strict")
+    assert reports["1.3"]["outcome"] == adm.OUTCOME_ADMITTED, reports["1.3"]["reasons"]
+    revision = adm.load_admission().STRICT_ADMISSION_API_VERSION
+    assert (reports["1.3"]["warnings"] == []) == (revision >= 5)
+    assert reports["1.2"]["outcome"] == adm.OUTCOME_REFUSED, reports["1.2"]["reasons"]
 
 
 @needs_strict
