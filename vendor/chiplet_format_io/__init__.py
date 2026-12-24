@@ -75,6 +75,12 @@ __all__ = [
     "SOURCE_KEY_SINCE",
     "DESIGN_KEY_SINCE",
     "CARRIER_DEVICE_TYPE",
+    "SUPPLY_CURRENT_KEYS",
+    "SUPPLY_CURRENT_BASES",
+    "supply_amps_refusal",
+    "supply_current_refusal",
+    "ir_drop_limit_refusal",
+    "power_rail_refusal",
     "KNOWN_UNITS",
     "check_member_since",
     "content_format_floor",
@@ -131,7 +137,7 @@ SOURCE_FORMAT_VERSION = "1.1"
 #: the code path for that major exists, never a wish. Every stamp above must be
 #: READABLE here, same major and a minor at or below the floor (conformance
 #: asserts it): what this reader writes has to be something it can read back.
-ACCEPTED_FORMAT_VERSIONS = ("1.7",)
+ACCEPTED_FORMAT_VERSIONS = ("1.8",)
 
 #: The top-level blocks a source document never carries. Each one is DERIVED
 #: from the ``system`` block by the source's finalizer into the assembly document,
@@ -145,7 +151,7 @@ DERIVED_BLOCKS = ("technologies", "connection_stacks", "components",
 #: distribution version too (``pyproject.toml`` reads it from here), so a consumer
 #: that installed the package and one that vendored the file agree on the number.
 #: Bumped under the same policy as everything else (docs/VERSION_POLICY.md).
-__version__ = "1.42.0"
+__version__ = "1.43.0"
 
 #: The closed ``interfaces[].type`` vocabulary (spec validation rule 4). One list
 #: lives in four places -- here, ``schemas/chiplet.schema.json``, the spec prose
@@ -205,6 +211,9 @@ SOURCE_KEY_SINCE: Dict[str, str] = {
     "system.rails[].current_density_ma_per_um": "1.5",
     "system.macros": "1.6",
     "requires_reader": "1.6",
+    "system.dies[].power": "1.8",
+    "system.rails[].ir_drop_limit_percent": "1.8",
+    "system.rails[].power_rail": "1.8",
 }
 
 #: Per key of a DESIGN document, one with no ``system`` block, added after 1.0:
@@ -230,6 +239,13 @@ CARRIER_DEVICE_KEYS = ("device", "params")
 #: in mA/um it is drawn at. The source never computes the width from the pair;
 #: the router does.
 _RAIL_REQUIREMENT_KEYS = ("width_um", "amps", "current_density_ma_per_um")
+
+#: The keys that state the current of a supply domain: in a die contract (1.3),
+#: and under a die's ``power`` in a source (format 1.8), where the entry stands
+#: in place of the contract's whole.
+SUPPLY_CURRENT_KEYS = ("avg_amps", "peak_amps", "basis")
+#: What such a current rests on: a value the die's owner states, or any other.
+SUPPLY_CURRENT_BASES = ("assumed", "stated")
 
 #: The minor from which a source may leave its placement to ``packaging-flow
 #: place`` (docs/CHIPLET_FORMAT_SPEC.md, "Format 1.3: the unplaced source"): no
@@ -962,10 +978,23 @@ def _validate_system(data: Dict[str, Any], version: str) -> None:
             raise SystemBlockError(
                 f"system.dies[{i}]: {die['id']}: admission names a .json file by a path "
                 f"relative to the source: no leading '/', no variable, no '..' segment")
+        if "power" in die:
+            _validate_die_power(die["power"], f"system.dies[{i}]: {die['id']}")
     rails = system.get("rails")
-    for i, rail in enumerate(rails if isinstance(rails, list) else ()):
-        if isinstance(rail, dict):
-            _validate_rail_requirement(rail, f"system.rails[{i}]: {rail.get('name') or 'a rail'}")
+    rails = [rail if isinstance(rail, dict) else {}
+             for rail in (rails if isinstance(rails, list) else ())]
+    classes = {rail["name"]: rail.get("class") for rail in rails if _text(rail.get("name"))}
+    for i, rail in enumerate(rails):
+        where = f"system.rails[{i}]: {rail.get('name') or 'a rail'}"
+        _validate_rail_requirement(rail, where)
+        refusal = None
+        if "ir_drop_limit_percent" in rail:
+            refusal = ir_drop_limit_refusal(rail["ir_drop_limit_percent"])
+        if refusal is None and "power_rail" in rail:
+            refusal = power_rail_refusal(rail.get("name"), rail.get("class"),
+                                         rail["power_rail"], classes)
+        if refusal is not None:
+            raise SystemBlockError(f"{where}: {refusal}")
     for path in _source_keys(data):
         if below_minor(version, SOURCE_KEY_SINCE[path]):
             raise SystemBlockError(
@@ -1009,6 +1038,77 @@ def _validate_rail_requirement(rail: Dict[str, Any], where: str) -> None:
         if key in rail and not _positive_finite(rail[key]):
             raise SystemBlockError(
                 f"{where}: {key} must be a positive, finite number, not {rail[key]!r}")
+
+
+def _validate_die_power(power: Any, where: str) -> None:
+    """A die's ``power`` (format 1.8): supply domain to the current it draws
+    there. Whether the die's contract names the domain is its reader's to say."""
+    if not isinstance(power, dict) or not power:
+        raise SystemBlockError(f"{where}: power is a mapping of one or more supply domains, "
+                               "each to its current")
+    for domain, entry in power.items():
+        if not _text(domain):
+            raise SystemBlockError(f"{where}: power: the supply domain {domain!r} is not text; "
+                                   "write its name in quotes")
+        if not isinstance(entry, dict):
+            raise SystemBlockError(f"{where}: power {domain!r} must be a mapping with avg_amps "
+                                   "and basis")
+        refusal = supply_current_refusal(entry)
+        if refusal is not None:
+            raise SystemBlockError(f"{where}: power {domain!r}: {refusal}")
+
+
+def supply_current_refusal(entry: Dict[str, Any]) -> Optional[str]:
+    """Why ``entry`` does not state the current of a supply domain, or None.
+    The one rule for a die contract's entry and a source's ``power`` entry:
+    ``avg_amps`` and ``basis`` together, ``peak_amps`` optional and not below
+    the average, both numbers above 0."""
+    refusal = supply_amps_refusal(entry)
+    if refusal is not None:
+        return refusal
+    if "avg_amps" not in entry:
+        stated = " and ".join(key for key in ("peak_amps", "basis") if key in entry)
+        return (f"{stated} stated without avg_amps; state the average current too" if stated
+                else "avg_amps is missing; state the average current")
+    if entry.get("basis") not in SUPPLY_CURRENT_BASES:
+        found = f"basis is {entry['basis']!r}" if "basis" in entry else (
+            "avg_amps is stated without basis")
+        return (f"{found}; write \"stated\" when the die's owner states this current, "
+                "\"assumed\" for any other number")
+    return None
+
+
+def supply_amps_refusal(entry: Dict[str, Any]) -> Optional[str]:
+    """Why the numbers of a current are refused, or None: these hold whatever
+    ``basis`` they rest on, one this reader does not know included."""
+    for key in ("avg_amps", "peak_amps"):
+        if key in entry and not _positive_finite(entry[key]):
+            return f"{key} is {entry[key]!r}; a current is a number of amperes above 0"
+    if "avg_amps" in entry and entry.get("peak_amps", entry["avg_amps"]) < entry["avg_amps"]:
+        return (f"peak_amps {entry['peak_amps']!r} is below avg_amps {entry['avg_amps']!r}; "
+                "a peak is not below the average")
+    return None
+
+
+def ir_drop_limit_refusal(value: Any) -> Optional[str]:
+    """Why ``value`` is not a rail's ``ir_drop_limit_percent`` (format 1.8), or None."""
+    if _positive_finite(value) and value <= 100:
+        return None
+    return f"ir_drop_limit_percent must be a number above 0 and at most 100, not {value!r}"
+
+
+def power_rail_refusal(rail: Any, net_class: Any, named: Any, classes: Dict[str, Any]
+                       ) -> Optional[str]:
+    """Why ``rail``, of ``net_class``, may not state ``power_rail: named`` (format
+    1.8), or None. ``classes`` is the class of each rail of the source by name.
+    Only a ground rail states it: its limit is a percentage of that rail's volts."""
+    if net_class != "ground":
+        return f"power_rail belongs on a ground rail, and {rail or 'this rail'} is not one"
+    if not _text(named) or named not in classes:
+        return f"power_rail names {named!r}, which is not a rail of this source"
+    if classes[named] != "power":
+        return f"power_rail names {named}, which is not a power rail"
+    return None
 
 
 def _positive_finite(value: Any) -> bool:
