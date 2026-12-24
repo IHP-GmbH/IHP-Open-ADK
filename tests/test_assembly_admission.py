@@ -162,7 +162,7 @@ def test_incompatible_strict_api_is_tooling_unknown_before_schema(
     assert adm.admit_assembly(assembly, tmp_path, profile="legacy")["exit_code"] == 0
     assert calls == []
 
-    for revision in (4, 5):  # Written out: a changed set has to change this line.
+    for revision in (5,):  # Written out: a changed set has to change this line.
         calls.clear()
         contract.STRICT_ADMISSION_API_VERSION = revision
         report = adm.admit_assembly(assembly, tmp_path, profile="strict")
@@ -445,8 +445,7 @@ def test_a_1_3_contract_with_a_current_is_admitted_and_1_2_carrying_it_is_not(tm
 
     It accepts the 1.3 minor, where a supply domain may state its current, and
     reads it without a warning. The control is the same current stamped 1.2,
-    where avg_amps is a key its own minor does not define. Revision 4 also
-    admits the 1.3 contract, but ignores the current with a warning.
+    where avg_amps is a key its own minor does not define.
     """
     domains = {"vss": {"volts": 0, "avg_amps": 0.2, "basis": "assumed"}}
     reports = {}
@@ -458,10 +457,7 @@ def test_a_1_3_contract_with_a_current_is_admitted_and_1_2_carrying_it_is_not(tm
 
     assert reports["1.3"]["outcome"] == adm.OUTCOME_ADMITTED, reports["1.3"]["reasons"]
     assert reports["1.3"]["exit_code"] == 0
-    if adm.load_admission().STRICT_ADMISSION_API_VERSION == 4:
-        assert reports["1.3"]["warnings"]
-    else:
-        assert reports["1.3"]["warnings"] == []
+    assert reports["1.3"]["warnings"] == []
 
     assert reports["1.2"]["outcome"] == adm.OUTCOME_REFUSED, reports["1.2"]["reasons"]
     assert reports["1.2"]["exit_code"] == 1

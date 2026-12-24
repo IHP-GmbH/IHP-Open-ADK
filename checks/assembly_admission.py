@@ -102,15 +102,10 @@ VENDOR_DIR = ADK_ROOT / "vendor"
 PROFILES = ("legacy", "strict")
 
 #: Strict admission revisions (STRICT_ADMISSION_API_VERSION) this check accepts.
-#: Revision 4 accepts the die contract minor 1.2, which adds the die's
-#: supply_domains, and reads the terminal port identity; revision 3 would read a
-#: 1.2 contract element by element and ignore its supply_domains.
-#: Revision 5 accepts the minor 1.3, where a supply domain may state its
-#: current; a contract at 1.2 or below keeps its verdict. On a 1.3 contract the
-#: two differ: revision 4 ignores the current with a warning, revision 5 checks
-#: it. Revision 4 is accepted only until the installed reader is
-#: chiplet-format-io 1.43.0.
-SUPPORTED_REVISIONS = frozenset({4, 5})
+#: Revision 5 accepts the die contract minor 1.3, where a supply domain may
+#: state its current, and checks it; revision 4 would read a 1.3 contract
+#: element by element and ignore the current.
+SUPPORTED_REVISIONS = frozenset({5})
 
 #: Component types strict admission checks. A die output contract binds ONE
 #: layout digest and ONE top cell, so it speaks for exactly one die.
