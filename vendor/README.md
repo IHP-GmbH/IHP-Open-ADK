@@ -8,7 +8,7 @@ Same vendoring pattern the other ecosystem consumers use. Only `__init__.py` is
 vendored; the package's other modules stay out until something here reads them.
 
 Currently vendored: reader 1.44.0, from chiplet-spec dev
-at `bf519ff` (`vendor/chiplet_format_io/__init__.py` sha256 `ffab72f1...`),
+at `3ee25a3` (`vendor/chiplet_format_io/__init__.py` sha256 `ffab72f1...`),
 the dev commit that carries reader release 1.44.0.
 
 Do not edit here. To update: copy the file from chiplet-spec verbatim, move the
