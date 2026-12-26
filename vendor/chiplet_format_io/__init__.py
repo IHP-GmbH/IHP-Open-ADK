@@ -70,8 +70,17 @@ __all__ = [
     "ACCEPTED_FORMAT_VERSIONS",
     "DERIVED_BLOCKS",
     "KNOWN_INTERFACE_TYPES",
+    "KNOWN_ORIENTATIONS",
     "MEMBER_SINCE",
     "SOURCE_KEY_SINCE",
+    "DESIGN_KEY_SINCE",
+    "CARRIER_DEVICE_TYPE",
+    "SUPPLY_CURRENT_KEYS",
+    "SUPPLY_CURRENT_BASES",
+    "supply_amps_refusal",
+    "supply_current_refusal",
+    "ir_drop_limit_refusal",
+    "power_rail_refusal",
     "KNOWN_UNITS",
     "check_member_since",
     "content_format_floor",
@@ -128,7 +137,7 @@ SOURCE_FORMAT_VERSION = "1.1"
 #: the code path for that major exists, never a wish. Every stamp above must be
 #: READABLE here, same major and a minor at or below the floor (conformance
 #: asserts it): what this reader writes has to be something it can read back.
-ACCEPTED_FORMAT_VERSIONS = ("1.5",)
+ACCEPTED_FORMAT_VERSIONS = ("1.8",)
 
 #: The top-level blocks a source document never carries. Each one is DERIVED
 #: from the ``system`` block by the source's finalizer into the assembly document,
@@ -142,7 +151,7 @@ DERIVED_BLOCKS = ("technologies", "connection_stacks", "components",
 #: distribution version too (``pyproject.toml`` reads it from here), so a consumer
 #: that installed the package and one that vendored the file agree on the number.
 #: Bumped under the same policy as everything else (docs/VERSION_POLICY.md).
-__version__ = "1.27.0"
+__version__ = "1.44.0"
 
 #: The closed ``interfaces[].type`` vocabulary (spec validation rule 4). One list
 #: lives in four places -- here, ``schemas/chiplet.schema.json``, the spec prose
@@ -155,6 +164,16 @@ __version__ = "1.27.0"
 #: manifest's ``sbump_sac305``); producers emit it only from format 1.1.
 KNOWN_INTERFACE_TYPES = ("micro_bump", "copper_pillar", "tsv", "wire_bond",
                          "solder_bump")
+
+#: The closed ``components[].orientation`` vocabulary: the two values the
+#: coordinate frame contract (2.4) defines. ``face_down`` is not one of them;
+#: flip-chip mounting is written ``flip_chip``. This reader carries any other
+#: string as written and reports it on ``on_warn`` at parse; a consumer that
+#: cannot place a die with an unknown orientation refuses it, and this tuple is
+#: exported so it can. Its three machine-readable copies (here,
+#: ``schemas/chiplet.schema.json`` and the C++ ``kKnownOrientations``) are
+#: compared by conformance/test_orientation_vocabulary.py.
+KNOWN_ORIENTATIONS = ("face_up", "flip_chip")
 
 #: Per closed vocabulary, the members added after 1.0 and the format minor that
 #: added each. A member absent from its map is since 1.0, which is why the map
@@ -190,13 +209,43 @@ SOURCE_KEY_SINCE: Dict[str, str] = {
     "system.rails[].width_um": "1.5",
     "system.rails[].amps": "1.5",
     "system.rails[].current_density_ma_per_um": "1.5",
+    "system.macros": "1.6",
+    "requires_reader": "1.6",
+    "system.dies[].power": "1.8",
+    "system.rails[].ir_drop_limit_percent": "1.8",
+    "system.rails[].power_rail": "1.8",
 }
+
+#: Per key of a DESIGN document, one with no ``system`` block, added after 1.0:
+#: the format minor that added it, by its path. The rule is
+#: :data:`SOURCE_KEY_SINCE`'s: a document stamped below the minor is refused, and
+#: a writer never stamps below it (:func:`content_format_floor`). Schema data
+#: first; conformance/test_member_since.py holds this map and the C++
+#: ``kDesignKeySince`` to the ``x-since`` of the properties.
+DESIGN_KEY_SINCE: Dict[str, str] = {
+    "components[].device": "1.7",
+    "components[].params": "1.7",
+    "technologies.<id>.package_revision": "1.7",
+}
+
+#: The type of a component that is a device on the carrier (format 1.7), placed
+#: from the carrier's technology package. It alone takes the keys
+#: :data:`CARRIER_DEVICE_KEYS`, and it takes both.
+CARRIER_DEVICE_TYPE = "carrier_macro"
+CARRIER_DEVICE_KEYS = ("device", "params")
 
 #: The keys a rail states its routing requirement with (format 1.5), in the
 #: order a rail writes them: a width in um, or a current in A with the density
 #: in mA/um it is drawn at. The source never computes the width from the pair;
 #: the router does.
 _RAIL_REQUIREMENT_KEYS = ("width_um", "amps", "current_density_ma_per_um")
+
+#: The keys that state the current of a supply domain: in a die contract (1.3),
+#: and under a die's ``power`` in a source (format 1.8), where the entry stands
+#: in place of the contract's whole.
+SUPPLY_CURRENT_KEYS = ("avg_amps", "peak_amps", "basis")
+#: What such a current rests on: a value the die's owner states, or any other.
+SUPPLY_CURRENT_BASES = ("assumed", "stated")
 
 #: The minor from which a source may leave its placement to ``packaging-flow
 #: place`` (docs/CHIPLET_FORMAT_SPEC.md, "Format 1.3: the unplaced source"): no
@@ -680,7 +729,8 @@ def _vocabulary_members(data: Any):
 
 def _source_keys(data: Any):
     """Yield the path of every :data:`SOURCE_KEY_SINCE` key ``data`` writes,
-    in the map's order. Each path is a root key of a source or
+    in the map's order. Each path is a root key of a source,
+    ``system.<list>``, a system list that holds an item, or
     ``system.<list>[].<key>``, a key of any item of that list.
 
     Malformed containers are skipped here; the structural rules refuse them.
@@ -693,11 +743,42 @@ def _source_keys(data: Any):
             if path in data:
                 yield path
             continue
+        if "[]." not in path:
+            if system.get(path[len("system."):]):
+                yield path
+            continue
         items, key = path[len("system."):].split("[].")
         found = system.get(items)
         if isinstance(found, list) and any(isinstance(item, dict) and key in item
                                            for item in found):
             yield path
+
+
+def _design_keys(data: Any):
+    """Yield the path of every :data:`DESIGN_KEY_SINCE` key ``data`` writes.
+    Malformed containers are skipped here; the structural rules refuse them."""
+    if not isinstance(data, dict):
+        return
+    comps = data.get("components")
+    for comp in comps if isinstance(comps, list) else ():
+        for key in CARRIER_DEVICE_KEYS:
+            if isinstance(comp, dict) and key in comp:
+                yield f"components[].{key}"
+    if any("package_revision" in tech for _, tech in _technologies(data)):
+        yield "technologies.<id>.package_revision"
+
+
+def _technologies(data: Dict[str, Any]):
+    """Every technology record of a design with where it is: those of
+    ``technologies`` and the interconnect's own."""
+    techs = data.get("technologies")
+    for ident, tech in techs.items() if isinstance(techs, dict) else ():
+        if isinstance(tech, dict):
+            yield f"technologies.{ident}", tech
+    interconnect = data.get("interconnect")
+    tech = interconnect.get("technology") if isinstance(interconnect, dict) else None
+    if isinstance(tech, dict):
+        yield "interconnect.technology", tech
 
 
 def _left_to_placement(data: Any):
@@ -722,7 +803,7 @@ def _left_to_placement(data: Any):
 
 
 def content_format_floor(data: Any) -> Optional[str]:
-    """The lowest format minor that can carry every member and every source key
+    """The lowest format minor that can carry every member and every key
     ``data`` uses, and whatever a source leaves to placement.
 
     ``None`` when none postdates 1.0. A writer stamps at least this, so a
@@ -732,6 +813,7 @@ def content_format_floor(data: Any) -> Optional[str]:
     floors = [MEMBER_SINCE.get(field, {}).get(member)
               for field, member in _vocabulary_members(data) if isinstance(member, str)]
     floors += [SOURCE_KEY_SINCE[path] for path in _source_keys(data)]
+    floors += [DESIGN_KEY_SINCE[path] for path in _design_keys(data)]
     if next(_left_to_placement(data), None) is not None:
         floors.append(UNPLACED_SINCE)
     best = max(filter(None, map(parse_format_version, floors)), default=None)
@@ -896,10 +978,23 @@ def _validate_system(data: Dict[str, Any], version: str) -> None:
             raise SystemBlockError(
                 f"system.dies[{i}]: {die['id']}: admission names a .json file by a path "
                 f"relative to the source: no leading '/', no variable, no '..' segment")
+        if "power" in die:
+            _validate_die_power(die["power"], f"system.dies[{i}]: {die['id']}")
     rails = system.get("rails")
-    for i, rail in enumerate(rails if isinstance(rails, list) else ()):
-        if isinstance(rail, dict):
-            _validate_rail_requirement(rail, f"system.rails[{i}]: {rail.get('name') or 'a rail'}")
+    rails = [rail if isinstance(rail, dict) else {}
+             for rail in (rails if isinstance(rails, list) else ())]
+    classes = {rail["name"]: rail.get("class") for rail in rails if _text(rail.get("name"))}
+    for i, rail in enumerate(rails):
+        where = f"system.rails[{i}]: {rail.get('name') or 'a rail'}"
+        _validate_rail_requirement(rail, where)
+        refusal = None
+        if "ir_drop_limit_percent" in rail:
+            refusal = ir_drop_limit_refusal(rail["ir_drop_limit_percent"])
+        if refusal is None and "power_rail" in rail:
+            refusal = power_rail_refusal(rail.get("name"), rail.get("class"),
+                                         rail["power_rail"], classes)
+        if refusal is not None:
+            raise SystemBlockError(f"{where}: {refusal}")
     for path in _source_keys(data):
         if below_minor(version, SOURCE_KEY_SINCE[path]):
             raise SystemBlockError(
@@ -945,6 +1040,77 @@ def _validate_rail_requirement(rail: Dict[str, Any], where: str) -> None:
                 f"{where}: {key} must be a positive, finite number, not {rail[key]!r}")
 
 
+def _validate_die_power(power: Any, where: str) -> None:
+    """A die's ``power`` (format 1.8): supply domain to the current it draws
+    there. Whether the die's contract names the domain is its reader's to say."""
+    if not isinstance(power, dict) or not power:
+        raise SystemBlockError(f"{where}: power is a mapping of one or more supply domains, "
+                               "each to its current")
+    for domain, entry in power.items():
+        if not _text(domain):
+            raise SystemBlockError(f"{where}: power: the supply domain {domain!r} is not text; "
+                                   "write its name in quotes")
+        if not isinstance(entry, dict):
+            raise SystemBlockError(f"{where}: power {domain!r} must be a mapping with avg_amps "
+                                   "and basis")
+        refusal = supply_current_refusal(entry)
+        if refusal is not None:
+            raise SystemBlockError(f"{where}: power {domain!r}: {refusal}")
+
+
+def supply_current_refusal(entry: Dict[str, Any]) -> Optional[str]:
+    """Why ``entry`` does not state the current of a supply domain, or None.
+    The one rule for a die contract's entry and a source's ``power`` entry:
+    ``avg_amps`` and ``basis`` together, ``peak_amps`` optional and not below
+    the average, both numbers above 0."""
+    refusal = supply_amps_refusal(entry)
+    if refusal is not None:
+        return refusal
+    if "avg_amps" not in entry:
+        stated = " and ".join(key for key in ("peak_amps", "basis") if key in entry)
+        return (f"{stated} stated without avg_amps; state the average current too" if stated
+                else "avg_amps is missing; state the average current")
+    if entry.get("basis") not in SUPPLY_CURRENT_BASES:
+        found = f"basis is {entry['basis']!r}" if "basis" in entry else (
+            "avg_amps is stated without basis")
+        return (f"{found}; write \"stated\" when the die's owner states this current, "
+                "\"assumed\" for any other number")
+    return None
+
+
+def supply_amps_refusal(entry: Dict[str, Any]) -> Optional[str]:
+    """Why the numbers of a current are refused, or None: these hold whatever
+    ``basis`` they rest on, one this reader does not know included."""
+    for key in ("avg_amps", "peak_amps"):
+        if key in entry and not _positive_finite(entry[key]):
+            return f"{key} is {entry[key]!r}; a current is a number of amperes above 0"
+    if "avg_amps" in entry and entry.get("peak_amps", entry["avg_amps"]) < entry["avg_amps"]:
+        return (f"peak_amps {entry['peak_amps']!r} is below avg_amps {entry['avg_amps']!r}; "
+                "a peak is not below the average")
+    return None
+
+
+def ir_drop_limit_refusal(value: Any) -> Optional[str]:
+    """Why ``value`` is not a rail's ``ir_drop_limit_percent`` (format 1.8), or None."""
+    if _positive_finite(value) and value <= 100:
+        return None
+    return f"ir_drop_limit_percent must be a number above 0 and at most 100, not {value!r}"
+
+
+def power_rail_refusal(rail: Any, net_class: Any, named: Any, classes: Dict[str, Any]
+                       ) -> Optional[str]:
+    """Why ``rail``, of ``net_class``, may not state ``power_rail: named`` (format
+    1.8), or None. ``classes`` is the class of each rail of the source by name.
+    Only a ground rail states it: its limit is a percentage of that rail's volts."""
+    if net_class != "ground":
+        return f"power_rail belongs on a ground rail, and {rail or 'this rail'} is not one"
+    if not _text(named) or named not in classes:
+        return f"power_rail names {named!r}, which is not a rail of this source"
+    if classes[named] != "power":
+        return f"power_rail names {named}, which is not a power rail"
+    return None
+
+
 def _positive_finite(value: Any) -> bool:
     # bool is an int to Python, and never a width or a current.
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -953,6 +1119,119 @@ def _positive_finite(value: Any) -> bool:
         return math.isfinite(value) and value > 0
     except OverflowError:  # an int too large for a float reaches no router
         return False
+
+
+def _text(value: Any) -> bool:
+    return isinstance(value, str) and bool(value)
+
+
+def _finite(value: Any) -> bool:
+    # bool is an int to Python, and never a parameter's value.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an int too large for a float
+        return False
+
+
+def _validate_carrier_devices(data: Dict[str, Any], version: str) -> None:
+    """The carrier devices of a design (format 1.7): what each states, that no
+    other component states it, and which package revision the values were read
+    from. The C++ reader says the same sentences;
+    conformance/fixtures/carrier_device_cases.json holds the two together."""
+    comps = data.get("components") or []
+    for comp in comps:
+        _validate_carrier_device(comp)
+    for where, tech in _technologies(data):
+        if "package_revision" in tech and not _text(tech["package_revision"]):
+            raise ChipletFormatError(f"{where}: package_revision must be a non-empty text")
+    for path in _design_keys(data):
+        if below_minor(version, DESIGN_KEY_SINCE[path]):
+            raise ChipletFormatError(
+                f"{path} is format {DESIGN_KEY_SINCE[path]}; this document is stamped "
+                f"{version!r}, and a key may not be written below the minor that adds "
+                f"it (docs/VERSION_POLICY.md, \"What bumps what\")")
+    device = next((comp for comp in comps if comp["type"] == CARRIER_DEVICE_TYPE), None)
+    if device is not None:
+        _validate_device_package(data, comps, f"component {device['id']}")
+
+
+def _validate_carrier_device(comp: Dict[str, Any]) -> None:
+    where = f"component {comp['id']}"
+    if comp["type"] != CARRIER_DEVICE_TYPE:
+        for key in CARRIER_DEVICE_KEYS:
+            if key in comp:
+                raise ChipletFormatError(f"{where}: the key {key} belongs to a carrier_macro, and "
+                                         f"this component is a {comp['type']}")
+        return
+    if "device" not in comp:
+        raise ChipletFormatError(
+            f"{where}: a carrier_macro names its device. Add the key device, with a name from the "
+            f"carrier_devices list of the carrier's technology package")
+    if not _text(comp["device"]):
+        raise ChipletFormatError(f"{where}: device must be a non-empty text, the device's name in "
+                                 f"the carrier's technology package")
+    if "params" not in comp:
+        raise ChipletFormatError(
+            f"{where}: a carrier_macro states the values its device is drawn with. Add the key "
+            f"params, or params: {{}} for a device with no parameters")
+    params = comp["params"]
+    if not isinstance(params, dict) or not all(_text(name) for name in params):
+        raise ChipletFormatError(f"{where}: params must map each parameter name to a number")
+    for name, value in params.items():
+        if not _finite(value):
+            raise ChipletFormatError(f"{where}: params.{name} must be a finite number, written "
+                                     f"without quotes")
+    if comp.get("anchor") != "bbox_center":
+        raise ChipletFormatError(f"{where}: a carrier_macro is placed by its centre. Write anchor: "
+                                 f"bbox_center")
+
+
+def _refuse_repeated_params(text: str, data: Any) -> None:
+    """Refuse a carrier_macro whose ``params`` states a value twice. PyYAML has
+    kept the last by the time ``data`` exists, so it is read off the nodes, and
+    only for a design that has a carrier_macro."""
+    comps = data.get("components") if isinstance(data, dict) else None
+    if not isinstance(comps, list) or not any(
+            isinstance(comp, dict) and comp.get("type") == CARRIER_DEVICE_TYPE for comp in comps):
+        return
+    root = yaml.compose(text, Loader=yaml.SafeLoader)
+    nodes = dict((key.value, value) for key, value in root.value)["components"]
+    for comp, node in zip(comps, nodes.value):
+        if not isinstance(comp, dict) or comp.get("type") != CARRIER_DEVICE_TYPE:
+            continue
+        for key, params in node.value:
+            if key.value != "params" or not isinstance(params, yaml.MappingNode):
+                continue
+            seen = set()
+            for name, _ in params.value:
+                if name.value in seen:
+                    raise ChipletFormatError(f"component {comp.get('id')}: params states "
+                                             f"{name.value} twice. Keep one of the two")
+                seen.add(name.value)
+
+
+def _validate_device_package(data: Dict[str, Any], comps: List[Dict[str, Any]],
+                             where: str) -> None:
+    """The package the design's carrier devices were read from: that of its one
+    interposer's technology, at the revision the technology's record states."""
+    carriers = [comp for comp in comps if comp["type"] == "interposer"]
+    if len(carriers) != 1:
+        raise ChipletFormatError(f"{where}: a carrier_macro sits on the interposer, so the design "
+                                 f"needs exactly one component of type interposer; it has "
+                                 f"{len(carriers)}")
+    tech = carriers[0].get("technology")
+    record = (data.get("technologies") or {}).get(tech) if _text(tech) else None
+    if not isinstance(record, dict):
+        raise ChipletFormatError(
+            f"{where}: a carrier_macro is read from the technology package of the interposer, so "
+            f"interposer {carriers[0]['id']} must name a technology that technologies lists")
+    if "package_revision" not in record:
+        raise ChipletFormatError(
+            f"{where}: its values were read from the carrier's technology package, so "
+            f"technologies.{tech} must state which one. Add the key package_revision, the revision "
+            f"in that package's technology.json")
 
 
 def _validate_unplaced(unplaced: Any, system: Dict[str, Any]) -> None:
@@ -991,7 +1270,7 @@ def _validate(data: Dict[str, Any], *, allow_intermediate: bool,
             and not allow_intermediate:
         raise ChipletFormatError(
             "this is an intermediate .chiplet (_metadata.finalize_required: true); "
-            "run the finalizer (e.g. hyp_to_gds --update-chiplet-file) before "
+            "run the finalizer (e.g. hyp-to-gds --update-chiplet-file) before "
             "loading, or pass allow_intermediate=True"
         )
 
@@ -1020,6 +1299,8 @@ def _validate(data: Dict[str, Any], *, allow_intermediate: bool,
                 raise ChipletFormatError(
                     f"component {comp.get('id')!r} missing required 'type'"
                 )
+    if not source:
+        _validate_carrier_devices(data, version)
 
     _validate_interfaces(data.get("interfaces"))
     _validate_pad_usage(data.get("interfaces"), comps)
@@ -1083,6 +1364,23 @@ def _note_unknown_vocabulary(
     """
     if on_warn is None:
         return
+    comps = data.get("components") if isinstance(data, dict) else None
+    if isinstance(comps, list):
+        for comp in comps:
+            if not isinstance(comp, dict):
+                continue
+            # Any present value outside the set, a non-string included: the
+            # schema refuses one, and read as absent it would place the die
+            # face_up with no word.
+            orientation = comp.get("orientation")
+            if orientation is not None and orientation != "" and \
+                    orientation not in KNOWN_ORIENTATIONS:
+                on_warn(
+                    f"component {comp.get('id')}: orientation {orientation!r} "
+                    f"is neither face_up nor flip_chip, the two values the "
+                    f"format defines (coordinate frame contract 2.4). The value "
+                    f"is kept as written. Write face_up or flip_chip; face_down "
+                    f"is written flip_chip.")
     ifaces = data.get("interfaces") if isinstance(data, dict) else None
     if not isinstance(ifaces, list):
         return
@@ -1208,6 +1506,7 @@ def loads(text: str, *, allow_intermediate: bool = False, validate: bool = True,
     # One pass over the text. Cheap, and it is the only place the repeat is
     # visible: `data` above has already resolved it away.
     _scan_top_level(text)
+    _refuse_repeated_params(text, data)
     # At PARSE, deliberately outside the gate below: an unrecognised member of a
     # closed vocabulary is news for every caller, and the caller most likely to
     # meet one is the orchestrator that passed validate=False.

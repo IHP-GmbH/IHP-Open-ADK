@@ -2225,7 +2225,7 @@ def test_live_views_top_is_read(tmp_path):
 # test_attachment_surface_z_gap_measured_against_surface. The chiplet2dbx
 # goldens are not evidence of it: their plane equals their body thickness.
 MOUNT_PLANE = Path(__file__).parent / "fixtures" / "mount_plane"
-MOUNT_PLANE_PIN = "6a637743073ce25ac28842321467e6ce0147d14f"
+MOUNT_PLANE_PIN = "6236891bbcd894c3690096f2f95848b0bd38c783"
 MOUNT_PLANE_SPEC_DIR = "conformance/fixtures/mount_plane"
 _MOUNT_PLANE_CASES = json.loads((MOUNT_PLANE / "cases.json").read_text())["cases"]
 # What the exporter does with each case today, where cases.json alone does

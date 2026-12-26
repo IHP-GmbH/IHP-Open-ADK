@@ -1,7 +1,7 @@
 {
   "schema": "adk-registry",
   "version": "1.0",
-  "_comment": "Built-in ADK registry. Anchored beside adk_registry.py at the ADK root; relative values resolve against this directory. Adapter ids index the vetted pdk_adapters/ trees. Root ids resolve to directories (consumers join fixed relative paths); ADK is the ADK root itself, the others are the canonical sibling checkouts. PDK_ROOT and GDS_TO_KICAD_DATA_DIR are deliberately NOT ids: they stay validated paths (see the data-vs-code enumeration test).",
+  "_comment": "Built-in ADK registry. Anchored beside adk_registry.py at the ADK root; relative values resolve against this directory. Adapter ids index the vetted pdk_adapters/ trees. Root ids resolve to directories (consumers join fixed relative paths); ADK is the ADK root itself, the others are the canonical sibling checkouts. CARRIER_TECHNOLOGY is a default, not a place code joins paths onto: the technology package a new assembly takes when none is named; set it in your own registry layer to use another carrier. PDK_ROOT and GDS_TO_KICAD_DATA_DIR are deliberately NOT ids: they stay validated paths (see the data-vs-code enumeration test).",
   "adapters": {
     "intm4tm2": "pdk_adapters/interposer/intm4tm2.drc",
     "ihp_cupillar": "pdk_adapters/interconnect/ihp_cupillar.drc",
@@ -12,7 +12,8 @@
     "ADK": ".",
     "INTERPOSER_PDK": "../OpenIntM4TM2",
     "INTERCONNECT_PDK": "../IHP-Interconnect-IntM4TM2",
-    "GDS_TO_KICAD": "../gds_to_kicad"
+    "GDS_TO_KICAD": "../gds_to_kicad",
+    "CARRIER_TECHNOLOGY": "../OpenIntM4TM2"
   },
   "interpreters": {
     "worker": ".venv/bin/python3"

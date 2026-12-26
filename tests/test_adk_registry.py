@@ -247,7 +247,8 @@ def test_available_lists_ids():
     assert set(reg.available("adapter")) >= {
         "intm4tm2", "ihp_cupillar", "ihp_sbump", "vendorx_microbump"}
     assert set(reg.available("root")) == {
-        "ADK", "INTERPOSER_PDK", "INTERCONNECT_PDK", "GDS_TO_KICAD"}
+        "ADK", "INTERPOSER_PDK", "INTERCONNECT_PDK", "GDS_TO_KICAD",
+        "CARRIER_TECHNOLOGY"}
     assert "worker" in reg.available("interpreter")
 
 
@@ -270,6 +271,9 @@ _ROOT_VAR_TO_ID = {
 # the user legitimately chooses (PDK_ROOT) or a writable output base
 # (GDS_TO_KICAD_DATA_DIR). Neither is ever a registry id.
 _PATH_VARS = {"PDK_ROOT", "GDS_TO_KICAD_DATA_DIR"}
+# Roots that select a default and have no variable of their own: the technology
+# package a new assembly takes when none is named.
+_DEFAULT_SELECTORS = {"CARRIER_TECHNOLOGY"}
 
 
 def _code_ecosystem_vars():
@@ -300,8 +304,26 @@ def test_id_and_path_sides_are_disjoint():
 
 
 def test_registry_roots_equal_the_id_side_exactly():
-    # Every code root becomes a registry id, and NOTHING else is a root.
-    assert set(reg.available("root")) == set(_ROOT_VAR_TO_ID.values())
+    # Every code root becomes a registry id, and besides the default selectors
+    # NOTHING else is a root.
+    assert set(reg.available("root")) == set(_ROOT_VAR_TO_ID.values()) | _DEFAULT_SELECTORS
+
+
+def test_the_default_carrier_technology_is_the_interposer_pdk():
+    # One package under both ids, until a higher layer names another carrier.
+    # Read from the file: resolving a root needs the checkout beside the ADK.
+    roots = json.loads((ADK_ROOT / "adk_registry.builtin.json").read_text())["roots"]
+    assert roots["CARRIER_TECHNOLOGY"] == roots["INTERPOSER_PDK"]
+
+
+def test_a_higher_layer_sets_another_carrier_technology(monkeypatch, tmp_path):
+    other = tmp_path / "other_carrier"
+    other.mkdir()
+    layer = _write_override(monkeypatch, tmp_path, {
+        "schema": "adk-registry", "version": "1.0",
+        "roots": {"CARRIER_TECHNOLOGY": str(other)}})
+    res = reg.resolve_root("CARRIER_TECHNOLOGY")
+    assert (res.value, res.source) == (other, layer)
 
 
 def test_path_vars_are_not_registry_roots():

@@ -6,6 +6,15 @@ match the latest released entry.
 
 ## Unreleased
 
+- `checks/assembly_admission.py --profile strict` needs strict admission API
+  revision 5 (`chiplet-format-io` 1.43.0) and no longer accepts revision 4. The
+  revision 5 reader reads die contract 1.3, where a supply domain may state its
+  current; revision 4 ignored that current with a warning.
+- The built-in registry gains the root `CARRIER_TECHNOLOGY`, the technology
+  package a new assembly takes when none is named. It points at the same
+  checkout as `INTERPOSER_PDK`. To use another carrier by default, set the root
+  in your own registry layer (`$XDG_CONFIG_HOME/adk-tools/registry.json` or
+  `$ADK_REGISTRY_DIR/registry.json`).
 - `openroad/chiplet2dbx.py` places a `gds_origin` die by its anchor. It used
   to put the outline's centre at the die's `position`, which holds only when
   the GDS origin is the outline's centre: Metal_Test.gds is 31.202 um off in
