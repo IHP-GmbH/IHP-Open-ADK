@@ -2119,6 +2119,57 @@ def test_live_check_3dblox_with_bumps(tmp_path):
     _assert_clean(_run_openroad(tmp_path, dbx.name))
 
 
+def two_technology_bump_assembly():
+    """live_bump_assembly with both dies on one method, in two technologies."""
+    assembly = live_bump_assembly()
+    assembly["technologies"]["techc"] = {"dbu": 0.001}
+    d2 = assembly["components"][2]
+    d2.update(technology="techc", connection="cupillar_opt1")
+    d2["position"]["z"] = 54.0
+    return assembly
+
+
+def _macros_by_file(paths):
+    """The macro each bump LEF defines and the cells each bump map uses."""
+    lefs = {p.name: re.findall(r"^MACRO (\S+)", p.read_text(), re.M)
+            for p in paths if p.suffix == ".lef"}
+    maps = {p.name: {line.split()[1] for line in p.read_text().splitlines()
+                     if line and not line.startswith("#")}
+            for p in paths if p.suffix == ".bmap"}
+    return {k: v for k, v in lefs.items() if v}, maps
+
+
+def test_one_method_in_two_technologies_gets_a_macro_each(tmp_path):
+    """OpenROAD finds a macro by name alone, so two technologies may not
+    share one."""
+    _dbv, _dbx, extra = _export_with_bumps(
+        two_technology_bump_assembly(), tmp_path, {"D1": d1_pins(), "D2": d1_pins()})
+    lefs, maps = _macros_by_file(extra)
+    assert lefs == {
+        "cupillar_opt1__techb.lef": ["BUMP_CUPILLAR_OPT1__techb"],
+        "cupillar_opt1__techc.lef": ["BUMP_CUPILLAR_OPT1__techc"]}
+    assert maps == {
+        "DIE_A__cupillar_opt1.bmap": {"BUMP_CUPILLAR_OPT1__techb"},
+        "DIE_B__cupillar_opt1.bmap": {"BUMP_CUPILLAR_OPT1__techc"}}
+
+
+def test_one_method_in_one_technology_keeps_the_generator_name(tmp_path):
+    assembly = two_technology_bump_assembly()
+    assembly["components"][2]["technology"] = "techb"
+    _dbv, _dbx, extra = _export_with_bumps(
+        assembly, tmp_path, {"D1": d1_pins(), "D2": d1_pins()})
+    lefs, maps = _macros_by_file(extra)
+    assert lefs == {"cupillar_opt1__techb.lef": ["BUMP_CUPILLAR_OPT1"]}
+    assert set.union(*maps.values()) == {"BUMP_CUPILLAR_OPT1"}
+
+
+@needs_openroad_image
+def test_live_one_method_in_two_technologies(tmp_path):
+    _dbv, dbx, _extra = _export_with_bumps(
+        two_technology_bump_assembly(), tmp_path, {"D1": d1_pins(), "D2": d1_pins()})
+    _assert_clean(_run_openroad(tmp_path, dbx.name))
+
+
 @needs_openroad_image
 def test_live_bump_alignment_sees_bumps(tmp_path):
     """Negative control: a bump outside its region must trip ODB-0463."""

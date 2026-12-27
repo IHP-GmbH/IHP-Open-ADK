@@ -30,6 +30,10 @@ The four `config/*.json` do not change and stay at 0.3.0.
   without a contract is refused; there is no fallback to centring.
   `--list-layouts` prints the layouts those contracts are checked against,
   resolved as the `.chiplet` names them, for a launcher to mount.
+- `chiplet2dbx.py` names the bump macro after the method and the technology
+  when dies of more than one technology use the same connection method. Both
+  bump LEFs used to define the same macro, and OpenROAD refused the export
+  with ODB-0532. Every other export is unchanged.
 - BREAKING: `chiplet2dbx.py` refuses a `gds_origin` die exported without
   `--views` unless `--contract REF=DIR` gives its die contract (in the API,
   `die_boxes=`). A command line or caller that exported such a die before

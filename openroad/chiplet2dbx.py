@@ -994,10 +994,27 @@ def _split_components(assembly: Dict[str, Any], view_refs=()) -> _Parts:
 
 
 def _bump_macro_name(method_id: str) -> str:
-    """Bump macro name convention; must match the interconnect PDK
-    generator's bump_macro_name (drift-guarded by a test against the
-    discoverable sibling, and by ODB-531 at load time)."""
+    """The interconnect PDK generator's own name for a method's bump macro
+    (a test compares the two). The export hands the generator the name it
+    writes, which _name_bump_cells makes from this one."""
     return "BUMP_%s" % method_id.upper()
+
+
+def _name_bump_cells(defs: Dict[str, Dict[str, Any]]) -> None:
+    """Give every bump map its macro. OpenROAD finds a macro by its name
+    alone, in whichever technology was read first, and stops with ODB-0532
+    when that is not the die's. So a method that dies of more than one
+    technology use gets one macro per technology, named after both; any
+    other keeps the name of the method."""
+    bumped = [d for d in defs.values() if d.get("bump")]
+    technologies: Dict[str, set] = {}
+    for entry in bumped:
+        technologies.setdefault(entry["bump"]["method"], set()).add(entry["technology"])
+    for entry in bumped:
+        bump = entry["bump"]
+        bump["cell"] = _bump_macro_name(bump["method"])
+        if len(technologies[bump["method"]]) > 1:
+            bump["cell"] = _sanitize("%s__%s" % (bump["cell"], entry["technology"]))
 
 
 def _check_views_die(die: Dict[str, Any], views: Dict[str, Any],
@@ -1201,7 +1218,6 @@ def _build_model(assembly: Dict[str, Any],
             key = key + (method, tuple(sorted(pin_nets.items())), tuple(box))
             bump = {
                 "method": method,
-                "cell": _bump_macro_name(method),
                 "rows": rows,
             }
         def_name = None
@@ -1277,6 +1293,8 @@ def _build_model(assembly: Dict[str, Any],
             "bot": "%s.regions.front" % instances[0]["name"],
             "thickness": total,
         })
+
+    _name_bump_cells(defs)
 
     # Ground the substrate so checkFloatingChips has a reference chip.
     connections.append({
@@ -1648,12 +1666,13 @@ def _write_3dblox(assembly, out_dir, name, parsed_pins, loaded_views,
                         die_views=loaded_views, die_boxes=die_boxes),
             encoding="utf-8")
         extra_paths.append(bmap_path)
-    for lef_name, method in sorted({
-            (d["bump"]["lef"], d["bump"]["method"])
+    for lef_name, method, cell in sorted({
+            (d["bump"]["lef"], d["bump"]["method"], d["bump"]["cell"])
             for d in bump_defs.values()}):
         lef_path = out_dir / lef_name
         try:
-            lef_text = generator.render_bump_lef(method, ROUTE_LAYER_NAME)
+            lef_text = generator.render_bump_lef(method, ROUTE_LAYER_NAME,
+                                                 macro_name=cell)
         except KeyError as exc:
             raise ExportError(
                 "connection method %r is not in the interconnect PDK "
