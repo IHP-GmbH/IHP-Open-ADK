@@ -664,39 +664,46 @@ def test_bump_rows_face_up_not_mirrored():
 class _StubGenerator:
     """The interconnect PDK's LEF generator, as far as macro names go."""
     @staticmethod
-    def render_bump_lef(method_id, layer_name, *, macro_name=None):
-        return "MACRO %s\n" % (macro_name or "BUMP_%s" % method_id.upper())
+    def render_bump_lef(method_id, layer_name, *, macro_name):
+        return "MACRO %s\n" % macro_name
 
 
-@pytest.mark.parametrize("method, technology, macros", [
-    # One method in two technologies: OpenROAD would mix up a shared name.
-    ("bump25", "techc", {"DIE_A": ("bump25__techb.lef", "BUMP_BUMP25__techb"),
-                         "DIE_B": ("bump25__techc.lef", "BUMP_BUMP25__techc")}),
-    # Nothing shared across technologies: the generator's names, unchanged.
-    ("bump25", "techb", {"DIE_A": ("bump25__techb.lef", "BUMP_BUMP25"),
-                         "DIE_B": ("bump25__techb.lef", "BUMP_BUMP25")}),
-    ("bump40", "techc", {"DIE_A": ("bump25__techb.lef", "BUMP_BUMP25"),
-                         "DIE_B": ("bump40__techc.lef", "BUMP_BUMP40")}),
+# Per case, each die's method, its technology and the macro it must get.
+@pytest.mark.parametrize("dies", [
+    pytest.param({"DIE_A": ("bump25", "techb", "BUMP_BUMP25__techb"),
+                  "DIE_B": ("bump25", "techc", "BUMP_BUMP25__techc"),
+                  "DIE_C": ("bump40", "techb", "BUMP_BUMP40")},
+                 id="one-method-shared-one-not"),
+    pytest.param({"DIE_A": ("bump25", "techb", "BUMP_BUMP25"),
+                  "DIE_B": ("bump25", "techb", "BUMP_BUMP25")},
+                 id="one-technology"),
+    pytest.param({"DIE_A": ("bump25", "techb", "BUMP_BUMP25"),
+                  "DIE_B": ("bump40", "techc", "BUMP_BUMP40")},
+                 id="a-method-per-technology"),
 ])
-def test_bump_macro_carries_the_technology_only_when_a_method_is_shared(
-        tmp_path, monkeypatch, method, technology, macros):
-    """Each die's bump map and bump LEF name the same macro. D1 is on bump25
-    in techb; the case says where D2 is."""
+def test_bump_macro_carries_the_technology_only_when_its_method_is_shared(
+        tmp_path, monkeypatch, dies):
+    """Each die's bump map and bump LEF name the same macro."""
     monkeypatch.setattr(chiplet2dbx, "_bump_lef_generator", _StubGenerator)
-    assembly = bump_assembly()
+    assembly = base_assembly()
     assembly["technologies"]["techc"] = {"dbu": 0.001}
-    d2 = assembly["components"][2]
-    d2.update(technology=technology, connection=method)
-    d2["position"]["z"] = {"bump25": 35.0, "bump40": 50.0}[method]
+    interposer, template = assembly["components"][:2]
+    assembly["components"] = [interposer]
+    for ref, (method, technology, _macro) in dies.items():
+        die = copy.deepcopy(template)
+        die.update(id=ref, top_cell=ref, technology=technology, connection=method)
+        die["position"]["z"] = {"bump25": 35.0, "bump40": 50.0}[method]
+        assembly["components"].append(die)
     chiplet2dbx.export_3dblox(assembly, tmp_path,
-                              die_pins={"D1": d1_pins(), "D2": d1_pins()},
+                              die_pins={ref: d1_pins() for ref in dies},
                               die_boxes=centred(assembly))
-    for die, (lef, macro) in macros.items():
-        bmap, = tmp_path.glob("%s__*.bmap" % die)
+    for ref, (method, technology, macro) in dies.items():
+        bmap, = tmp_path.glob("%s__*.bmap" % ref)
         rows = [line.split() for line in bmap.read_text().splitlines()
                 if not line.startswith("#")]
         assert {row[1] for row in rows} == {macro}
-        assert (tmp_path / lef).read_text() == "MACRO %s\n" % macro
+        lef = tmp_path / ("%s__%s.lef" % (method, technology))
+        assert lef.read_text() == "MACRO %s\n" % macro
 
 
 def test_def_splits_by_method_with_pins():
@@ -2169,6 +2176,7 @@ def two_technology_bump_assembly():
 
 @needs_openroad_image
 def test_live_one_method_in_two_technologies(tmp_path):
+    """With one macro name for both technologies OpenROAD stops (ODB-0532)."""
     _dbv, dbx, _extra = _export_with_bumps(
         two_technology_bump_assembly(), tmp_path, {"D1": d1_pins(), "D2": d1_pins()})
     _assert_clean(_run_openroad(tmp_path, dbx.name))

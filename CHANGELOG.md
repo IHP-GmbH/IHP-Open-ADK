@@ -33,8 +33,8 @@ The four `config/*.json` do not change and stay at 0.3.0.
 - `chiplet2dbx.py` gives each technology its own bump macro,
   `BUMP_<METHOD>__<technology>`, when dies of more than one technology use the
   same connection method. The bump LEFs of those technologies used to define
-  one macro name, and OpenROAD refused the export with ODB-0532. Every other
-  export is unchanged.
+  one macro name, and OpenROAD stopped with ODB-0532 on reading the export.
+  Every other export is unchanged.
 - BREAKING: `chiplet2dbx.py` refuses a `gds_origin` die exported without
   `--views` unless `--contract REF=DIR` gives its die contract (in the API,
   `die_boxes=`). A command line or caller that exported such a die before

@@ -28,9 +28,10 @@ stem.
 Optionally, per-die pin lists (the ``*.pins.json`` artifact produced by
 gds_to_kicad's footprint_to_pinlist) turn the export bump-aware: each such
 die's def gains a ``.bmap`` (bump centers in the def-local frame) plus a
-per-method bump macro LEF rendered by the interconnect PDK's generator,
-discovered via INTERCONNECT_PDK_ROOT / sibling walk and required loudly when
-pins are supplied. Pin coordinates are die-local GDS micrometers (y-up,
+bump macro LEF rendered by the interconnect PDK's generator, discovered via
+INTERCONNECT_PDK_ROOT / sibling walk and required loudly when pins are
+supplied. The macro is ``BUMP_<METHOD>``, or ``BUMP_<METHOD>__<technology>``
+when dies of more than one technology use the method. Pin coordinates are die-local GDS micrometers (y-up,
 origin = GDS origin, the ``gds_origin`` anchor); the def-local position is
 ``pin - (x0, y0)`` against the die's GDS bbox [x0, y0, x1, y1], mirrored
 against x0/x1 for ``flip_chip`` dies because this ecosystem realizes the flip
@@ -995,8 +996,8 @@ def _split_components(assembly: Dict[str, Any], view_refs=()) -> _Parts:
 
 def _bump_macro_name(method_id: str) -> str:
     """The name the interconnect PDK's generator gives a method's bump macro
-    by default. Kept here because a bump map is written without that PDK; a
-    test compares the two."""
+    by default. Kept here because a bump map is written without that PDK, and
+    given to the generator with every LEF; a test compares the two."""
     return "BUMP_%s" % method_id.upper()
 
 
@@ -1293,8 +1294,6 @@ def _build_model(assembly: Dict[str, Any],
             "thickness": total,
         })
 
-    _name_bump_macros(defs)
-
     # Ground the substrate so checkFloatingChips has a reference chip.
     connections.append({
         "name": "%s_mount" % instances[0]["name"],
@@ -1310,6 +1309,7 @@ def _build_model(assembly: Dict[str, Any],
         "instances": instances,
         "connections": connections,
     }
+    _name_bump_macros(defs)
     # The files this model makes the export write next to the .3dbv.
     generated = ["%s.lef" % t for t in _generated_technologies(model)]
     generated += sorted({d["bump"]["lef"] for d in defs.values() if d.get("bump")})
