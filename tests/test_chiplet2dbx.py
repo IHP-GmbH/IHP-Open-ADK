@@ -661,6 +661,44 @@ def test_bump_rows_face_up_not_mirrored():
     assert "A0 BUMP_BUMP25 50 50 - -" in text
 
 
+class _StubGenerator:
+    """The interconnect PDK's LEF generator, as far as macro names go."""
+    @staticmethod
+    def render_bump_lef(method_id, layer_name, *, macro_name=None):
+        return "MACRO %s\n" % (macro_name or "BUMP_%s" % method_id.upper())
+
+
+@pytest.mark.parametrize("method, technology, macros", [
+    # One method in two technologies: OpenROAD would mix up a shared name.
+    ("bump25", "techc", {"DIE_A": ("bump25__techb.lef", "BUMP_BUMP25__techb"),
+                         "DIE_B": ("bump25__techc.lef", "BUMP_BUMP25__techc")}),
+    # Nothing shared across technologies: the generator's names, unchanged.
+    ("bump25", "techb", {"DIE_A": ("bump25__techb.lef", "BUMP_BUMP25"),
+                         "DIE_B": ("bump25__techb.lef", "BUMP_BUMP25")}),
+    ("bump40", "techc", {"DIE_A": ("bump25__techb.lef", "BUMP_BUMP25"),
+                         "DIE_B": ("bump40__techc.lef", "BUMP_BUMP40")}),
+])
+def test_bump_macro_carries_the_technology_only_when_a_method_is_shared(
+        tmp_path, monkeypatch, method, technology, macros):
+    """Each die's bump map and bump LEF name the same macro. D1 is on bump25
+    in techb; the case says where D2 is."""
+    monkeypatch.setattr(chiplet2dbx, "_bump_lef_generator", _StubGenerator)
+    assembly = bump_assembly()
+    assembly["technologies"]["techc"] = {"dbu": 0.001}
+    d2 = assembly["components"][2]
+    d2.update(technology=technology, connection=method)
+    d2["position"]["z"] = {"bump25": 35.0, "bump40": 50.0}[method]
+    chiplet2dbx.export_3dblox(assembly, tmp_path,
+                              die_pins={"D1": d1_pins(), "D2": d1_pins()},
+                              die_boxes=centred(assembly))
+    for die, (lef, macro) in macros.items():
+        bmap, = tmp_path.glob("%s__*.bmap" % die)
+        rows = [line.split() for line in bmap.read_text().splitlines()
+                if not line.startswith("#")]
+        assert {row[1] for row in rows} == {macro}
+        assert (tmp_path / lef).read_text() == "MACRO %s\n" % macro
+
+
 def test_def_splits_by_method_with_pins():
     assembly = bump_assembly()
     clone = copy.deepcopy(assembly["components"][1])
@@ -716,7 +754,7 @@ def test_pins_without_connection_fail():
 
 
 def test_macro_naming_matches_generator():
-    """adk's bmap cell column must match the interconnect PDK generator."""
+    """The default macro name must be the interconnect PDK generator's."""
     try:
         generator = chiplet2dbx._bump_lef_generator()
     except ExportError:
@@ -2127,40 +2165,6 @@ def two_technology_bump_assembly():
     d2.update(technology="techc", connection="cupillar_opt1")
     d2["position"]["z"] = 54.0
     return assembly
-
-
-def _macros_by_file(paths):
-    """The macro each bump LEF defines and the cells each bump map uses."""
-    lefs = {p.name: re.findall(r"^MACRO (\S+)", p.read_text(), re.M)
-            for p in paths if p.suffix == ".lef"}
-    maps = {p.name: {line.split()[1] for line in p.read_text().splitlines()
-                     if line and not line.startswith("#")}
-            for p in paths if p.suffix == ".bmap"}
-    return {k: v for k, v in lefs.items() if v}, maps
-
-
-def test_one_method_in_two_technologies_gets_a_macro_each(tmp_path):
-    """OpenROAD finds a macro by name alone, so two technologies may not
-    share one."""
-    _dbv, _dbx, extra = _export_with_bumps(
-        two_technology_bump_assembly(), tmp_path, {"D1": d1_pins(), "D2": d1_pins()})
-    lefs, maps = _macros_by_file(extra)
-    assert lefs == {
-        "cupillar_opt1__techb.lef": ["BUMP_CUPILLAR_OPT1__techb"],
-        "cupillar_opt1__techc.lef": ["BUMP_CUPILLAR_OPT1__techc"]}
-    assert maps == {
-        "DIE_A__cupillar_opt1.bmap": {"BUMP_CUPILLAR_OPT1__techb"},
-        "DIE_B__cupillar_opt1.bmap": {"BUMP_CUPILLAR_OPT1__techc"}}
-
-
-def test_one_method_in_one_technology_keeps_the_generator_name(tmp_path):
-    assembly = two_technology_bump_assembly()
-    assembly["components"][2]["technology"] = "techb"
-    _dbv, _dbx, extra = _export_with_bumps(
-        assembly, tmp_path, {"D1": d1_pins(), "D2": d1_pins()})
-    lefs, maps = _macros_by_file(extra)
-    assert lefs == {"cupillar_opt1__techb.lef": ["BUMP_CUPILLAR_OPT1"]}
-    assert set.union(*maps.values()) == {"BUMP_CUPILLAR_OPT1"}
 
 
 @needs_openroad_image

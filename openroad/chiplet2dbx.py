@@ -994,27 +994,29 @@ def _split_components(assembly: Dict[str, Any], view_refs=()) -> _Parts:
 
 
 def _bump_macro_name(method_id: str) -> str:
-    """The interconnect PDK generator's own name for a method's bump macro
-    (a test compares the two). The export hands the generator the name it
-    writes, which _name_bump_cells makes from this one."""
+    """The name the interconnect PDK's generator gives a method's bump macro
+    by default. Kept here because a bump map is written without that PDK; a
+    test compares the two."""
     return "BUMP_%s" % method_id.upper()
 
 
-def _name_bump_cells(defs: Dict[str, Dict[str, Any]]) -> None:
-    """Give every bump map its macro. OpenROAD finds a macro by its name
-    alone, in whichever technology was read first, and stops with ODB-0532
-    when that is not the die's. So a method that dies of more than one
-    technology use gets one macro per technology, named after both; any
-    other keeps the name of the method."""
+def _name_bump_macros(defs: Dict[str, Dict[str, Any]]) -> None:
+    """Set the macro name and the LEF file of every def with a bump map.
+
+    OpenROAD looks a macro up by its name alone and refuses one that belongs
+    to another technology (ODB-0532). When dies of several technologies use
+    one method, each technology therefore gets its own macro, named after
+    both. Otherwise the macro keeps the generator's name."""
     bumped = [d for d in defs.values() if d.get("bump")]
     technologies: Dict[str, set] = {}
     for entry in bumped:
         technologies.setdefault(entry["bump"]["method"], set()).add(entry["technology"])
     for entry in bumped:
-        bump = entry["bump"]
+        bump, technology = entry["bump"], entry["technology"]
+        bump["lef"] = _sanitize("%s__%s" % (bump["method"], technology)) + ".lef"
         bump["cell"] = _bump_macro_name(bump["method"])
         if len(technologies[bump["method"]]) > 1:
-            bump["cell"] = _sanitize("%s__%s" % (bump["cell"], entry["technology"]))
+            bump["cell"] = _sanitize("%s__%s" % (bump["cell"], technology))
 
 
 def _check_views_die(die: Dict[str, Any], views: Dict[str, Any],
@@ -1241,9 +1243,6 @@ def _build_model(assembly: Dict[str, Any],
                 def_name = "%s_%d" % (base, suffix)
                 suffix += 1
             technology = _technology_of(die)
-            if bump:
-                bump["lef"] = _sanitize(
-                    "%s__%s" % (bump["method"], technology)) + ".lef"
             defs[def_name] = {
                 "type": "die",
                 "width": width,
@@ -1294,7 +1293,7 @@ def _build_model(assembly: Dict[str, Any],
             "thickness": total,
         })
 
-    _name_bump_cells(defs)
+    _name_bump_macros(defs)
 
     # Ground the substrate so checkFloatingChips has a reference chip.
     connections.append({
