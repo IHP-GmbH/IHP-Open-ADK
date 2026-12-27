@@ -3,7 +3,7 @@
 
 Pure-Python (no klayout CLI), so these run on every CI. They pin (1) what the
 CHANGELOG states of the numbers: VERSION and CITATION.cff are the latest entry
-with a number, and the version keys of the four configs are equal to each other;
+with a number, and the version key of every config is CONFIG_VERSION;
 and (2) each config against its committed schema, so the
 shipped schema files (which the umbrella Dockerfile bakes) cannot drift from the
 data they describe.
@@ -17,19 +17,22 @@ import pytest
 ADK_ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ADK_ROOT / "config"
 SCHEMA = CONFIG / "schema"
+# The number of the config files, which other tools compare. It moves when one of
+# them changes, not with VERSION; change it here together with the files.
+CONFIG_VERSION = "0.3.0"
 
 
-def _latest_released_changelog_version() -> str:
+def _latest_changelog_version() -> str:
     text = (ADK_ROOT / "CHANGELOG.md").read_text()
-    # The first '## X.Y.Z' heading is the latest release (Unreleased has none).
+    # The first '## X.Y.Z' heading is the latest entry with a number.
     m = re.search(r"^##\s+(\d+\.\d+\.\d+)\b", text, re.MULTILINE)
-    assert m, "No released '## X.Y.Z' heading found in CHANGELOG.md"
+    assert m, "No '## X.Y.Z' heading found in CHANGELOG.md"
     return m.group(1)
 
 
 def test_version_file_matches_changelog():
     assert (ADK_ROOT / "VERSION").read_text().strip() == \
-        _latest_released_changelog_version()
+        _latest_changelog_version()
 
 
 def test_citation_states_the_version():
@@ -38,12 +41,12 @@ def test_citation_states_the_version():
     assert found == [(ADK_ROOT / "VERSION").read_text().strip()]
 
 
-def test_config_versions_agree():
-    versions = {name: json.loads((CONFIG / name).read_text())["version"]
-                for name in ("layers.json", "rule_params.json", "interconnect.json",
-                             "chiplet_pads.json")}
-    assert len(set(versions.values())) == 1, (
-        f"the version keys differ: {versions} (CHANGELOG.md states that the four are equal)")
+def test_config_versions():
+    versions = {path.name: json.loads(path.read_text()).get("version")
+                for path in sorted(CONFIG.glob("*.json"))}
+    assert versions == dict.fromkeys(
+        ("chiplet_pads.json", "interconnect.json", "layers.json", "rule_params.json"),
+        CONFIG_VERSION)
 
 
 @pytest.mark.parametrize("config,schema", [

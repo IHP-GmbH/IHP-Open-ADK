@@ -197,9 +197,10 @@ def test_builtin_ids_still_resolve(adapter_id):
 # run_assembly_drc: the in-process door has the lock too                         #
 # --------------------------------------------------------------------------- #
 # run_assembly_drc EVALs the adapter and is importable, so an in-process caller
-# (Chiplet Studio) that forwards a document-derived path must be refused at the
-# entry, before any KLayout spawn -- the CLI resolver is not the only door.
-# A guard further up can be bypassed, so this case is needed. The guard fires with no KLayout binary present.
+# that forwards a document-derived path must be refused at the entry, before any
+# KLayout spawn -- the CLI resolver is not the only door. A guard further up can
+# be bypassed, so this case is needed. The guard fires with no KLayout binary
+# present.
 def test_run_assembly_drc_refuses_an_unvetted_interposer_path(tmp_path):
     with pytest.raises(adk_registry.IdLookupError):
         run_drc.run_assembly_drc(

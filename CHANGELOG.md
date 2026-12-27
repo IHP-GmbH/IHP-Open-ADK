@@ -34,6 +34,9 @@ The four `config/*.json` do not change and stay at 0.3.0.
   `--views` unless `--contract REF=DIR` gives its die contract (in the API,
   `die_boxes=`). A command line or caller that exported such a die before
   now stops with an error naming the die and the option to add.
+- BREAKING: `chiplet2dbx.py` refuses an interposer that seats dies and declares
+  no `attachment_surface_z`. It used to take `dimensions.thickness`, which is
+  the body of the interposer and not the plane the dies stand on.
 
 ## 0.3.0 - 2026-11-06
 
