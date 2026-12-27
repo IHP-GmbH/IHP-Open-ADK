@@ -422,9 +422,9 @@ def run_assembly_drc(layout_path: str, adapter_path: str, topcell: str,
     ``adapter_path`` (and ``interconnect_adapter_path``) name Ruby the deck
     ``eval``s, so this function will only run a deck the registry produced. The
     CLI passes values straight from :func:`resolve_adapter`, but this function is
-    importable and an in-process caller (Studio, Mosaic) forwards
-    document-derived values; PLUG-6 showed an upstream guard can be bypassed, so
-    the last enforcement point re-checks here rather than trusting the caller.
+    importable and an in-process caller (Chiplet Studio) forwards
+    document-derived values. A guard further up can be bypassed, so the last
+    enforcement point re-checks here rather than trusting the caller.
     Pass ``unvetted_ok=True`` only from a context that has established the path
     by other means.
 

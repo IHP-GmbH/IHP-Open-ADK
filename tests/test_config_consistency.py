@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Config registry consistency: version sync + JSON-Schema conformance.
 
-Pure-Python (no klayout CLI), so these run on every CI. They pin (1) the
-CHANGELOG's stated invariant that VERSION and the config version keys track the
-latest released entry -- the check that would have caught the 0.1.0/0.2.0 skew
-this audit fixed -- and (2) each config against its committed schema, so the
+Pure-Python (no klayout CLI), so these run on every CI. They pin (1) what the
+CHANGELOG states of the numbers: VERSION and CITATION.cff are the latest entry
+with a number, and the version keys of the four configs are equal to each other;
+and (2) each config against its committed schema, so the
 shipped schema files (which the umbrella Dockerfile bakes) cannot drift from the
 data they describe.
 """
@@ -32,16 +32,18 @@ def test_version_file_matches_changelog():
         _latest_released_changelog_version()
 
 
-@pytest.mark.parametrize("name", [
-    "layers.json", "rule_params.json", "interconnect.json", "chiplet_pads.json",
-])
-def test_config_version_matches_changelog(name):
-    expected = _latest_released_changelog_version()
-    data = json.loads((CONFIG / name).read_text())
-    assert data["version"] == expected, (
-        f"{name} version {data['version']!r} != latest released {expected!r} "
-        f"(CHANGELOG.md states VERSION and config version keys must match it)"
-    )
+def test_citation_states_the_version():
+    found = re.findall(r'^version: "([^"]*)"$',
+                       (ADK_ROOT / "CITATION.cff").read_text(), re.MULTILINE)
+    assert found == [(ADK_ROOT / "VERSION").read_text().strip()]
+
+
+def test_config_versions_agree():
+    versions = {name: json.loads((CONFIG / name).read_text())["version"]
+                for name in ("layers.json", "rule_params.json", "interconnect.json",
+                             "chiplet_pads.json")}
+    assert len(set(versions.values())) == 1, (
+        f"the version keys differ: {versions} (CHANGELOG.md states that the four are equal)")
 
 
 @pytest.mark.parametrize("config,schema", [
