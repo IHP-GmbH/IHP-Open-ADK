@@ -68,9 +68,12 @@ Limits: a die needs `anchor: gds_origin`, and a `die_array` is refused. The
 place in height (z) and the pillars are not compared. Components that are not
 dies are left out. Places are compared on the layout's grid, 1 nm: a die that
 faces up and is recorded off the 5 nm grid is drawn on it by the GDS export,
-and is reported as `MOVED` by those 1 or 2 nm; record it on the 5 nm grid. A
-flip-chip die drawn at a turn that is neither the recorded one nor a quarter
-turn from it is reported as `OTHER_LAYOUT`. Needs the `klayout.db` Python
+and is reported as `MOVED` by those 1 or 2 nm; place it on the 5 nm grid on the
+board. When the export drew die outlines (`--annotate-boundaries`), keep the
+interposer's layout file in its place: without it, the outline of a die over
+the interposer's lower or left edge is taken for part of the interposer. A
+flip-chip die drawn at a turn that is neither a quarter turn nor a quarter
+turn from the recorded one is reported as `OTHER_LAYOUT`. Needs the `klayout.db` Python
 module. A pair of small dies takes under a second; four dies with
 wide redistribution layers took 22 s and 0.5 GB. Exit codes: 0 clean, 1
 findings, 2 usage/validation/tooling errors.

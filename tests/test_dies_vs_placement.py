@@ -80,6 +80,7 @@ class Case:
     def __init__(self, folder):
         self.folder, self.dies, self.drawn = folder, [], []
         self.extra_components = []
+        self.outlines = []
         for name, shapes in SHAPES.items():
             layout = kdb.Layout()
             fill(layout, layout.create_cell(name.upper()), shapes)
@@ -135,6 +136,8 @@ class Case:
                 fill(layout, cell, SHAPES[stem])
                 turn = kdb.CplxTrans(scale, rotation, False, place)
             top.insert(kdb.CellInstArray(cell.cell_index(), turn))
+        for box in self.outlines:
+            top.shapes(layout.layer(189, 4)).insert(kdb.Box(*box))
         layout.write(str(self.folder / "complete.gds"))
         (self.folder / "unit.chiplet").write_text(yaml.safe_dump({
             "format_version": "1.0",
@@ -325,21 +328,59 @@ def test_a_layout_whose_own_name_ends_in_flipped(case, capsys):
     assert err.count("WARNING: ") == 1
 
 
+def test_an_abstract_with_an_inner_cell_named_like_the_top_cell(case, capsys):
+    layout = kdb.Layout()
+    layout.read(str(case.folder / "beta.gds"))
+    inner = layout.create_cell("DIE")
+    inner.shapes(layout.layer(8, 0)).insert(kdb.Box(0, 0, 1000, 1000))
+    layout.cell("BETA").insert(
+        kdb.CellInstArray(inner.cell_index(), kdb.Trans()))
+    layout.write(str(case.folder / "beta.gds"))
+    case.die("U1", "beta", 700.0, 800.0, top_cell="DIE",
+             metadata={"assembly_view": "abstract",
+                       "assembly_view_layout": "beta.gds"})
+    assert case.check(capsys) == (0, [], "")
+
+
+def test_a_layout_name_that_ends_like_a_renamed_cell(case, capsys):
+    (case.folder / "alpha$1.gds").write_bytes(
+        (case.folder / "alpha.gds").read_bytes())
+    case.die("U1", "alpha$1", 700.0, 800.0, flip=False, draw=False)
+    case.draw("U1", "alpha", 700.0, 800.0, flip=False, name="U1_alpha$1")
+    assert case.check(capsys) == (0, [], "")
+
+
+@pytest.mark.parametrize("recorded, kind", [(-60.0, []),
+                                            (0.0, ["MOVED [U1]"])])
+def test_outlines_in_the_top_cell_do_not_move_the_corner(case, capsys,
+                                                         recorded, kind):
+    case.die("U1", "alpha", recorded, 800.0, flip=False, draw=False)
+    case.draw("U1", "alpha", -60.0, 800.0, flip=False)
+    left = CORNER[0] - 60_000
+    case.outlines.append((left, CORNER[1] + 800_000,
+                          left + 300_000, CORNER[1] + 1_200_000))
+    assert kinds(case.check(capsys)[1]) == kind
+
+
 def test_an_interposer_without_dies_is_clean(case, capsys):
     assert case.check(capsys) == (0, [], "")
 
 
 def test_a_component_that_is_not_a_die_is_left_alone(case, capsys):
-    case.extra_components.append({"id": "R1", "type": "passive"})
+    case.extra_components.append({"id": "R1", "type": "passive",
+                                  "layout": "beta.gds"})
     case.die("U1", "alpha", 700.0, 800.0)
     case.draw("R1", "beta", -400.0, 100.0, flip=False)    # over the edge
     assert case.check(capsys) == (0, [], "")
 
 
-def test_an_interposer_cell_named_like_another_component(case, capsys):
-    case.extra_components.append({"id": "EDGE", "type": "passive"})
+@pytest.mark.parametrize("interposer", [True, False])
+def test_an_interposer_cell_named_like_another_component(case, capsys,
+                                                         interposer):
+    case.extra_components.append({"id": "EDGE", "type": "passive",
+                                  "layout": "part.gds"})
     case.die("U1", "alpha", 700.0, 800.0)
-    assert case.check(capsys) == (0, [], "")
+    assert case.check(capsys, interposer=interposer)[:2] == (0, [])
 
 
 def test_without_the_layout_files_the_place_is_still_compared(case, capsys):

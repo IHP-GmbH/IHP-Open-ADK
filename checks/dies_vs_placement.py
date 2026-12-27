@@ -86,6 +86,15 @@ def _base(cell_name: str) -> str:
     return re.sub(r"\$\d+$", "", cell_name)
 
 
+def _layer_key(info) -> Tuple[int, int]:
+    return info.layer, info.datatype
+
+
+def _cell_name(ref: Any, layout: Any) -> str:
+    """The cell the GDS export makes for a component."""
+    return "%s_%s" % (ref, Path(str(layout)).stem)
+
+
 def _kdb():
     try:
         import klayout.db as kdb
@@ -123,14 +132,15 @@ class Die:
     ref: str
     pose: Pose
     layout: str               # as the .chiplet writes it
-    top_cell: Optional[str]   # of `layout`; an abstract may not have it
+    top_cell: Optional[str]   # only for a die drawn from its `layout`
 
     @property
     def cell(self) -> str:
-        return "%s_%s" % (self.ref, Path(self.layout).stem)
+        return _cell_name(self.ref, self.layout)
 
     def owns(self, cell_name: str) -> bool:
-        return _base(cell_name) in (self.cell, self.cell + FLIPPED)
+        return (cell_name == self.cell or _base(cell_name) == self.cell
+                or self.flipped_in(cell_name))
 
     def flipped_in(self, cell_name: str) -> bool:
         """True when the cell holds the shapes already mirrored and turned."""
@@ -185,9 +195,10 @@ def recorded_dies(assembly: Dict[str, Any], dbu: float) -> List[Die]:
         if not (view or comp.get("layout")):
             raise CheckError(
                 "die %r names no layout file, so the name of its cell is not "
-                "known. Write its layout." % ref)
+                "known. Add its key 'layout' to the .chiplet." % ref)
         dies.append(Die(ref, Pose(x / dbu, y / dbu, rotation % 360.0, mirrored),
-                        view or comp["layout"], comp.get("top_cell")))
+                        view or comp["layout"],
+                        None if view else comp.get("top_cell")))
     return dies
 
 
@@ -237,7 +248,7 @@ def _same_shapes(kdb, cell, die_top, inside, tolerance: int) -> bool:
     drawn_ly, die_ly = cell.layout(), die_top.layout()
 
     def layers(layout, top):
-        return {(i.layer, i.datatype): index for index, i in
+        return {_layer_key(info): index for index, info in
                 zip(layout.layer_indexes(), layout.layer_infos())
                 if not top.bbox(index).empty()}
 
@@ -270,11 +281,11 @@ def _inside(kdb, cell, die_top, expected: Tuple[float, bool]):
     The expected (rotation, mirrored) is tried first, so a die that looks the
     same turned is taken as expected.
     """
-    turns = [expected] + [(base + quarter, mirrored)
-                          for mirrored in (expected[1], not expected[1])
-                          for base in sorted({expected[0] % 90.0, 0.0})
-                          for quarter in (0.0, 90.0, 180.0, 270.0)
-                          if (base + quarter, mirrored) != expected]
+    turns = dict.fromkeys(
+        [expected] + [(base + quarter, mirrored)
+                      for mirrored in (expected[1], not expected[1])
+                      for base in (expected[0] % 90.0, 0.0)
+                      for quarter in (0.0, 90.0, 180.0, 270.0)])
     for rotation, mirrored in turns:
         turn = _turn(kdb, rotation, mirrored)
         # Shapes turned by an odd angle are rounded to the grid point by point.
@@ -306,11 +317,12 @@ class Comparison:
         components = assembly.get("components") or []
         carrier = next((c for c in components
                         if c.get("type") == "interposer"), {})
-        others = tuple(str(c.get("id")) + "_" for c in components
-                       if c.get("type") not in ("die", "interposer"))
+        others = {_cell_name(c.get("id"), c["layout"]) for c in components
+                  if c.get("type") not in ("die", "interposer")
+                  and c.get("layout")}
         self.free, corner = self._sort_top(
             _top(self.layout, carrier.get("top_cell"), gds_path),
-            self._cells_of(carrier), others)
+            self._interposer_top(carrier), others)
         if corner.empty():
             raise CheckError("the assembly GDS %s holds no interposer: nothing "
                              "is drawn beside the dies" % gds_path)
@@ -322,8 +334,8 @@ class Comparison:
             self.files[path] = _read(self.kdb, path)
         return self.files[path], path
 
-    def _cells_of(self, carrier: Dict[str, Any]) -> Optional[Set[str]]:
-        """The cells in the interposer's own top cell; None without its file."""
+    def _interposer_top(self, carrier: Dict[str, Any]):
+        """The top cell of the interposer's own layout; None without it."""
         try:
             layout, path = self._open(carrier.get("layout"))
         except NoFile as exc:
@@ -332,27 +344,33 @@ class Comparison:
                 "is reported only when its cell name ends in %s"
                 % (exc, FLIPPED))
             return None
-        top = _top(layout, carrier.get("top_cell"), path)
-        return {instance.cell.name for instance in top.each_inst()}
+        return _top(layout, carrier.get("top_cell"), path)
 
-    def _sort_top(self, top, carrier_cells: Optional[Set[str]],
-                  others: Tuple[str, ...]) -> Tuple[List[Drawn], Any]:
-        """What may be a die, and the bounding box of the interposer alone."""
+    def _sort_top(self, top, alone, others: Set[str]) -> Tuple[List[Drawn], Any]:
+        """What may be a die, and the bounding box of the interposer alone.
+
+        ``alone`` is the top cell of the interposer's own layout, or None.
+        """
         dies: List[Drawn] = []
         box = self.kdb.Box()
+        cells = alone and {i.cell.name for i in alone.each_inst()}
+        layers = alone and {
+            _layer_key(alone.layout().get_info(index))
+            for index in alone.layout().layer_indexes()
+            if not alone.shapes(index).is_empty()}
         for index in self.layout.layer_indexes():
+            # The export can add the outlines of the dies to the top cell.
+            if alone and _layer_key(self.layout.get_info(index)) not in layers:
+                continue
             for shape in top.shapes(index).each():
                 box += shape.bbox()
         for instance in top.each_inst():
             name = instance.cell.name
             recorded = any(die.owns(name) for die in self.dies)
-            if (not recorded and name not in (carrier_cells or ())
-                    and name.startswith(others)):
+            if not recorded and _base(name) in others:
                 continue             # a component that is not a die
-            if carrier_cells is None:
-                foreign = _base(name).endswith(FLIPPED)
-            else:
-                foreign = name not in carrier_cells
+            foreign = (name not in cells if alone
+                       else _base(name).endswith(FLIPPED))
             if recorded or foreign:
                 dies += [Drawn(instance.cell, trans)
                          for trans in instance.cell_inst.each_cplx_trans()]
