@@ -49,7 +49,8 @@ For each die it compares the place, the turn and the mirror of the instance
 in the top cell. When the die's layout file is there, it also compares the
 shapes inside the cell with that file, because a flip-chip die can be written
 with its mirror and turn already in the shapes. Layers with more than 200 000
-shapes are compared by their bounding box only. When the interposer's layout
+shapes are compared by their bounding box only, and not at all at a turn that
+is not a quarter turn. When the interposer's layout
 file is there, cells that belong to neither the interposer nor a recorded die
 are reported. Layout files are looked for where the `.chiplet` names them; for
 a file that is not there, a warning says what was not compared.
@@ -64,7 +65,12 @@ Findings:
 - `AMBIGUOUS`: two recorded dies share one cell name and cannot be told apart.
 
 Limits: a die needs `anchor: gds_origin`, and a `die_array` is refused. The
-place in height (z) and the pillars are not compared. Needs the `klayout.db`
-Python module. A pair of small dies takes under a second; four dies with
+place in height (z) and the pillars are not compared. Components that are not
+dies are left out. Places are compared on the layout's grid, 1 nm: a die that
+faces up and is recorded off the 5 nm grid is drawn on it by the GDS export,
+and is reported as `MOVED` by those 1 or 2 nm; record it on the 5 nm grid. A
+flip-chip die drawn at a turn that is neither the recorded one nor a quarter
+turn from it is reported as `OTHER_LAYOUT`. Needs the `klayout.db` Python
+module. A pair of small dies takes under a second; four dies with
 wide redistribution layers took 22 s and 0.5 GB. Exit codes: 0 clean, 1
 findings, 2 usage/validation/tooling errors.

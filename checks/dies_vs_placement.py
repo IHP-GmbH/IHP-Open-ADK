@@ -29,7 +29,8 @@ What is compared:
     that a wrong turn or mirror of the shapes is seen too. Every layer is
     compared by its bounding box, and every layer with at most
     ``MAX_SHAPES`` shapes also shape by shape. Labels count only as part of
-    their layer's box.
+    their layer's box. At a turn that is not a quarter turn the boxes are not
+    compared, only the shapes.
   - When the interposer's layout file is there: the cells of the top cell
     that are neither the interposer's nor a recorded die's are reported.
 
@@ -80,6 +81,11 @@ class NoFile(CheckError):
     """A layout file the .chiplet does not name, or that is not there."""
 
 
+def _base(cell_name: str) -> str:
+    """A cell name without the `$1` KLayout adds to a name that is taken."""
+    return re.sub(r"\$\d+$", "", cell_name)
+
+
 def _kdb():
     try:
         import klayout.db as kdb
@@ -116,26 +122,19 @@ class Die:
     """One die of the record."""
     ref: str
     pose: Pose
-    layout: Optional[str]     # as the .chiplet writes it
-    top_cell: Optional[str]   # only for a die drawn from its `layout`
+    layout: str               # as the .chiplet writes it
+    top_cell: Optional[str]   # of `layout`; an abstract may not have it
 
     @property
     def cell(self) -> str:
-        return "%s_%s" % (self.ref, Path(self.layout or "").stem)
+        return "%s_%s" % (self.ref, Path(self.layout).stem)
 
     def owns(self, cell_name: str) -> bool:
-        """`<ref>_<stem>`, with `_flipped` or KLayout's `$1` for a taken name."""
-        return self._ending(cell_name) is not None
+        return _base(cell_name) in (self.cell, self.cell + FLIPPED)
 
     def flipped_in(self, cell_name: str) -> bool:
         """True when the cell holds the shapes already mirrored and turned."""
-        ending = self._ending(cell_name)
-        return ending is not None and ending.startswith(FLIPPED)
-
-    def _ending(self, cell_name: str) -> Optional[str]:
-        match = re.fullmatch(
-            re.escape(self.cell) + r"((?:%s)?(?:\$\d+)?)" % FLIPPED, cell_name)
-        return match and match.group(1)
+        return _base(cell_name) == self.cell + FLIPPED
 
 
 @dataclass(frozen=True)
@@ -183,9 +182,12 @@ def recorded_dies(assembly: Dict[str, Any], dbu: float) -> List[Die]:
                 "layout's own origin." % (ref, comp.get("anchor")))
         x, y, rotation, mirrored = pvp._die_placement(comp)
         view = (comp.get("metadata") or {}).get("assembly_view_layout")
+        if not (view or comp.get("layout")):
+            raise CheckError(
+                "die %r names no layout file, so the name of its cell is not "
+                "known. Write its layout." % ref)
         dies.append(Die(ref, Pose(x / dbu, y / dbu, rotation % 360.0, mirrored),
-                        view or comp.get("layout"),
-                        None if view else comp.get("top_cell")))
+                        view or comp["layout"], comp.get("top_cell")))
     return dies
 
 
@@ -249,7 +251,7 @@ def _same_shapes(kdb, cell, die_top, inside, tolerance: int) -> bool:
         return False
     regions = {key: _region(kdb, die_top, own[key]) for key in own}
     counts = {key: region.count() for key, region in regions.items()}
-    lightest = min(counts.values(), default=0)
+    lightest = min(filter(None, counts.values()), default=0)
     for key in sorted(counts, key=counts.get):
         if counts[key] > max(MAX_SHAPES, lightest):
             break
@@ -268,14 +270,15 @@ def _inside(kdb, cell, die_top, expected: Tuple[float, bool]):
     The expected (rotation, mirrored) is tried first, so a die that looks the
     same turned is taken as expected.
     """
-    base = expected[0] % 90.0
     turns = [expected] + [(base + quarter, mirrored)
                           for mirrored in (expected[1], not expected[1])
-                          for quarter in (0.0, 90.0, 180.0, 270.0)]
+                          for base in sorted({expected[0] % 90.0, 0.0})
+                          for quarter in (0.0, 90.0, 180.0, 270.0)
+                          if (base + quarter, mirrored) != expected]
     for rotation, mirrored in turns:
         turn = _turn(kdb, rotation, mirrored)
         # Shapes turned by an odd angle are rounded to the grid point by point.
-        tolerance = 0 if base == 0.0 else 1
+        tolerance = 0 if rotation % 90.0 == 0.0 else 1
         shift = kdb.Vector()
         if tolerance == 0:
             shift = cell.bbox().p1 - die_top.bbox().transformed(turn).p1
@@ -343,10 +346,11 @@ class Comparison:
         for instance in top.each_inst():
             name = instance.cell.name
             recorded = any(die.owns(name) for die in self.dies)
-            if not recorded and name.startswith(others):
+            if (not recorded and name not in (carrier_cells or ())
+                    and name.startswith(others)):
                 continue             # a component that is not a die
             if carrier_cells is None:
-                foreign = re.sub(r"\$\d+$", "", name).endswith(FLIPPED)
+                foreign = _base(name).endswith(FLIPPED)
             else:
                 foreign = name not in carrier_cells
             if recorded or foreign:

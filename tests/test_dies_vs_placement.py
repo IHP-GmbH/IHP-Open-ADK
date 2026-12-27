@@ -8,8 +8,8 @@ cell that holds the shapes already mirrored and turned), and the `.chiplet`
 that records them. The interposer's corner is not at (0, 0) and some dies hang
 over its lower-left edge, so a check that reads the wrong corner is red here.
 
-The place of a die is worked out point by point by `where`, not by the
-transformations the check uses.
+The shapes of a `_flipped` cell are worked out point by point by `where`, not
+by the transformations the check uses.
 """
 import math
 import subprocess
@@ -35,16 +35,26 @@ SIZE = (3_000_000, 2_000_000)
 SHAPES = {
     "alpha": {(8, 0): [[(0, 0), (0, 400_000), (300_000, 400_000), (300_000, 0)]],
               (134, 0): [[(20_000, 30_000), (20_000, 90_000), (50_000, 90_000),
-                          (50_000, 60_000), (90_000, 60_000), (90_000, 30_000)]]},
+                          (50_000, 60_000), (90_000, 60_000), (90_000, 30_000)],
+                         [(200_000, 300_000), (200_000, 350_000),
+                          (250_000, 350_000), (250_000, 300_000)]]},
     "beta": {(8, 0): [[(-10_000, -20_000), (-10_000, 200_000),
                        (250_000, 200_000), (250_000, -20_000)]],
              (134, 0): [[(5_000, 5_000), (5_000, 25_000), (60_000, 25_000),
                          (60_000, 5_000)]]},
 }
-#: alpha with its pad cut otherwise inside the same box.
+#: alpha with a pad, and with the outline, cut otherwise inside the same box.
 SHAPES["recut"] = {**SHAPES["alpha"], (134, 0): [
     [(20_000, 30_000), (20_000, 90_000), (30_000, 90_000), (30_000, 40_000),
-     (90_000, 40_000), (90_000, 30_000)]]}
+     (90_000, 40_000), (90_000, 30_000)], SHAPES["alpha"][134, 0][1]]}
+SHAPES["notched"] = {**SHAPES["alpha"], (8, 0): [
+    [(0, 0), (0, 400_000), (200_000, 400_000), (300_000, 350_000),
+     (300_000, 0)]]}
+#: alpha turned by half a turn about its own centre.
+SHAPES["about_centre"] = {
+    layer: [[(300_000 - x, 400_000 - y) for x, y in points]
+            for points in polygons]
+    for layer, polygons in SHAPES["alpha"].items()}
 
 
 def where(point, place, rotation=0.0, mirrored=False):
@@ -61,7 +71,7 @@ def fill(layout, cell, shapes, **pose):
             cell.shapes(layout.layer(layer, datatype)).insert(kdb.Polygon(
                 [kdb.Point(*where(p, (0, 0), **pose)) for p in points]))
     cell.shapes(layout.layer(134, 25)).insert(kdb.Text(
-        "PIN", *where((40_000, 45_000), (0, 0), **pose)))
+        "PIN", *where((150_000, 200_000), (0, 0), **pose)))
 
 
 class Case:
@@ -98,8 +108,13 @@ class Case:
         via = layout.create_cell("VIA")
         via.shapes(layout.layer(133, 0)).insert(kdb.Box(0, 0, 900, 900))
         top.insert(kdb.CellInstArray(via.cell_index(), kdb.Trans(9000, 400_000)))
+        edge = layout.create_cell("EDGE_LEFT")     # it sets the corner in x
+        edge.shapes(layout.layer(39, 4)).insert(
+            kdb.Box(0, 0, 5_000, SIZE[1]))
+        top.insert(kdb.CellInstArray(
+            edge.cell_index(), kdb.Trans(CORNER[0], CORNER[1])))
         top.shapes(layout.layer(39, 4)).insert(kdb.Box(
-            CORNER[0], CORNER[1], CORNER[0] + SIZE[0], CORNER[1] + SIZE[1]))
+            CORNER[0] + 5_000, CORNER[1], CORNER[0] + SIZE[0], CORNER[1] + SIZE[1]))
         return top
 
     def write(self, interposer=True):
@@ -152,7 +167,7 @@ def kinds(lines):
 @pytest.mark.parametrize("rotation", [0.0, 90.0, 180.0, 270.0, 30.0])
 @pytest.mark.parametrize("flip", [True, False])
 def test_a_die_drawn_as_recorded_is_clean(case, capsys, rotation, flip):
-    case.die("U1", "alpha", 700.0, 800.0, rotation, flip)
+    case.die("U1", "alpha", 700.0004, 800.0, rotation, flip)   # off the grid
     case.die("U2", "beta", 5.5, 10.123, rotation, flip)   # over the corner
     assert case.check(capsys) == (0, [], "")
 
@@ -187,6 +202,23 @@ def test_a_turned_die_is_found(case, capsys, flip):
     code, lines, _ = case.check(capsys)
     assert (code, kinds(lines)) == (1, ["MOVED [U1]"])
     assert "turned 180 degrees" in lines[0]
+
+
+@pytest.mark.parametrize("recorded, drawn", [(30.0, 0.0), (0.0, 90.0)])
+def test_shapes_turned_inside_the_cell_are_found(case, capsys, recorded, drawn):
+    case.die("U1", "alpha", 700.0, 800.0, recorded, draw=False)
+    case.draw("U1", "alpha", 700.0, 800.0, drawn)
+    code, lines, _ = case.check(capsys)
+    assert (code, kinds(lines)) == (1, ["MOVED [U1]"])
+    assert "turned %g degrees, mirrored; the record" % drawn in lines[0]
+
+
+def test_shapes_turned_about_the_centre_of_the_die_are_found(case, capsys):
+    case.die("U1", "alpha", 700.0, 800.0, draw=False)
+    case.draw("U1", "alpha", 700.0, 800.0, shapes="about_centre")
+    code, lines, _ = case.check(capsys)
+    assert (code, kinds(lines)) == (1, ["MOVED [U1]"])
+    assert "drawn at (400.000, 1200.000) um, turned 180 degrees" in lines[0]
 
 
 def test_shapes_that_were_not_mirrored_are_found(case, capsys):
@@ -231,11 +263,25 @@ def test_missing_doubled_and_unrecorded_dies(case, capsys):
     assert kinds(lines) == ["MISSING [U1]", "EXTRA [U2]", "EXTRA [U9_beta]"]
 
 
-def test_other_shapes_in_the_same_box_are_found(case, capsys):
-    case.die("U1", "alpha", 700.0, 800.0, draw=False)
-    case.draw("U1", "alpha", 700.0, 800.0, shapes="recut")
+@pytest.mark.parametrize("rotation", [0.0, 30.0])
+def test_other_shapes_in_the_same_box_are_found(case, capsys, rotation):
+    case.die("U1", "alpha", 700.0, 800.0, rotation, draw=False)
+    case.draw("U1", "alpha", 700.0, 800.0, rotation, shapes="recut")
     code, lines, _ = case.check(capsys)
     assert (code, kinds(lines)) == (1, ["OTHER_LAYOUT [U1]"])
+
+
+@pytest.mark.parametrize("most, shapes, kind", [
+    (2, "recut", ["OTHER_LAYOUT [U1]"]),
+    (0, "recut", []),                          # two pads: only their box
+    (0, "notched", ["OTHER_LAYOUT [U1]"]),     # the lightest layer, always
+])
+def test_heavy_layers_are_compared_by_their_box(case, capsys, monkeypatch,
+                                                most, shapes, kind):
+    monkeypatch.setattr(dvp, "MAX_SHAPES", most)
+    case.die("U1", "alpha", 700.0, 800.0, draw=False)
+    case.draw("U1", "alpha", 700.0, 800.0, shapes=shapes)
+    assert kinds(case.check(capsys)[1]) == kind
 
 
 def test_a_die_with_the_shapes_of_another_is_found(case, capsys):
@@ -290,6 +336,12 @@ def test_a_component_that_is_not_a_die_is_left_alone(case, capsys):
     assert case.check(capsys) == (0, [], "")
 
 
+def test_an_interposer_cell_named_like_another_component(case, capsys):
+    case.extra_components.append({"id": "EDGE", "type": "passive"})
+    case.die("U1", "alpha", 700.0, 800.0)
+    assert case.check(capsys) == (0, [], "")
+
+
 def test_without_the_layout_files_the_place_is_still_compared(case, capsys):
     case.die("U1", "alpha", 700.0, 800.0)
     case.die("U2", "beta", 2900.0, 400.0, draw=False)
@@ -309,6 +361,7 @@ def test_without_the_layout_files_the_place_is_still_compared(case, capsys):
     ({"orientation": "face_down"}, "face_down"),
     ({"position": {"x": "left", "y": 0.0}}, "position"),
     ({"type": "die_array"}, "die_array"),
+    ({"layout": None}, "names no layout file"),
 ])
 def test_a_record_the_check_cannot_read_ends_in_2(case, capsys, change, words):
     case.die("U1", "alpha", 700.0, 800.0, **change)
