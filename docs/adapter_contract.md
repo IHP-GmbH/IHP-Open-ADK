@@ -16,8 +16,8 @@ The canonical form of this contract is the `*.adapter` fields of
 `"not": {"pattern": "\\.drc$"}`. That PAIR, not the bare pattern, is the
 contract. `adk_registry.validate_adapter_id` implements it; the generic
 `validate_id` is only the first half and accepts, e.g., `evil.drc`. Every
-implementation -- the ADK here, the KiCad plugin that emits the field, the
-Mosaic engine, and chiplet-studio -- parity-tests against one shared oracle,
+implementation -- the ADK here, the KiCad plugin that emits the field, and
+chiplet-studio -- parity-tests against one shared oracle,
 `chiplet-spec conformance/fixtures/adapter_id_cases.json` (vendored at
 `tests/fixtures/adapter_id_cases.json`), so no consumer verdict silently
 diverges. The anchor translates per dialect (`\Z` in Python, `(?![\s\S])` in the

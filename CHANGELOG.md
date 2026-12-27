@@ -1,10 +1,13 @@
 # Changelog
 
-All notable changes to the ADK are recorded here. Versions track the adapter
-contract; the `VERSION` file and the `version` keys in `config/*.json` should
-match the latest released entry.
+All notable changes to the ADK are recorded here. The number in `VERSION` is
+the number of the latest entry with a number. The `version` keys in
+`config/*.json` are the number of those four files: they are equal to each
+other, and move when one of the files changes.
 
-## Unreleased
+## 0.4.0
+
+The four `config/*.json` do not change and stay at 0.3.0.
 
 - `checks/assembly_admission.py --profile strict` needs strict admission API
   revision 5 (`chiplet-format-io` 1.43.0) and no longer accepts revision 4. The
@@ -31,6 +34,9 @@ match the latest released entry.
   `--views` unless `--contract REF=DIR` gives its die contract (in the API,
   `die_boxes=`). A command line or caller that exported such a die before
   now stops with an error naming the die and the option to add.
+- BREAKING: `chiplet2dbx.py` refuses an interposer that seats dies and declares
+  no `attachment_surface_z`. It used to take `dimensions.thickness`, which is
+  the body of the interposer and not the plane the dies stand on.
 
 ## 0.3.0 - 2026-11-06
 
@@ -274,7 +280,7 @@ Also in this release, landed since 0.2.0:
   only at lookup), matching `chiplet.schema.json`'s `*.adapter` pair; a parity
   test runs the shared chiplet-spec oracle
   (`tests/fixtures/adapter_id_cases.json`) so the ADK, the KiCad plugin,
-  chiplet-studio and the Mosaic engine reject the same set.
+  chiplet-studio and other readers of the format reject the same set.
 - Hardened the frame-contract handling shared with the interposer pipeline.
   `checks/pads_vs_pillars.py` now validates each die's `anchor:`: it supports
   only `gds_origin` (die-local pads + `position`, its existing transform); a die
