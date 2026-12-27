@@ -28,9 +28,10 @@ stem.
 Optionally, per-die pin lists (the ``*.pins.json`` artifact produced by
 gds_to_kicad's footprint_to_pinlist) turn the export bump-aware: each such
 die's def gains a ``.bmap`` (bump centers in the def-local frame) plus a
-per-method bump macro LEF rendered by the interconnect PDK's generator,
-discovered via INTERCONNECT_PDK_ROOT / sibling walk and required loudly when
-pins are supplied. Pin coordinates are die-local GDS micrometers (y-up,
+bump macro LEF rendered by the interconnect PDK's generator, discovered via
+INTERCONNECT_PDK_ROOT / sibling walk and required loudly when pins are
+supplied. The macro is ``BUMP_<METHOD>``, or ``BUMP_<METHOD>__<technology>``
+when dies of more than one technology use the method. Pin coordinates are die-local GDS micrometers (y-up,
 origin = GDS origin, the ``gds_origin`` anchor); the def-local position is
 ``pin - (x0, y0)`` against the die's GDS bbox [x0, y0, x1, y1], mirrored
 against x0/x1 for ``flip_chip`` dies because this ecosystem realizes the flip
@@ -994,10 +995,29 @@ def _split_components(assembly: Dict[str, Any], view_refs=()) -> _Parts:
 
 
 def _bump_macro_name(method_id: str) -> str:
-    """Bump macro name convention; must match the interconnect PDK
-    generator's bump_macro_name (drift-guarded by a test against the
-    discoverable sibling, and by ODB-531 at load time)."""
+    """The name the interconnect PDK's generator gives a method's bump macro
+    by default. Kept here because a bump map is written without that PDK, and
+    given to the generator with every LEF; a test compares the two."""
     return "BUMP_%s" % method_id.upper()
+
+
+def _name_bump_macros(defs: Dict[str, Dict[str, Any]]) -> None:
+    """Set the macro name and the LEF file of every def with a bump map.
+
+    OpenROAD looks a macro up by its name alone and refuses one that belongs
+    to another technology (ODB-0532). When dies of several technologies use
+    one method, each technology therefore gets its own macro, named after
+    both. Otherwise the macro keeps the generator's name."""
+    bumped = [d for d in defs.values() if d.get("bump")]
+    technologies: Dict[str, set] = {}
+    for entry in bumped:
+        technologies.setdefault(entry["bump"]["method"], set()).add(entry["technology"])
+    for entry in bumped:
+        bump, technology = entry["bump"], entry["technology"]
+        bump["lef"] = _sanitize("%s__%s" % (bump["method"], technology)) + ".lef"
+        bump["cell"] = _bump_macro_name(bump["method"])
+        if len(technologies[bump["method"]]) > 1:
+            bump["cell"] = _sanitize("%s__%s" % (bump["cell"], technology))
 
 
 def _check_views_die(die: Dict[str, Any], views: Dict[str, Any],
@@ -1201,7 +1221,6 @@ def _build_model(assembly: Dict[str, Any],
             key = key + (method, tuple(sorted(pin_nets.items())), tuple(box))
             bump = {
                 "method": method,
-                "cell": _bump_macro_name(method),
                 "rows": rows,
             }
         def_name = None
@@ -1225,9 +1244,6 @@ def _build_model(assembly: Dict[str, Any],
                 def_name = "%s_%d" % (base, suffix)
                 suffix += 1
             technology = _technology_of(die)
-            if bump:
-                bump["lef"] = _sanitize(
-                    "%s__%s" % (bump["method"], technology)) + ".lef"
             defs[def_name] = {
                 "type": "die",
                 "width": width,
@@ -1293,6 +1309,7 @@ def _build_model(assembly: Dict[str, Any],
         "instances": instances,
         "connections": connections,
     }
+    _name_bump_macros(defs)
     # The files this model makes the export write next to the .3dbv.
     generated = ["%s.lef" % t for t in _generated_technologies(model)]
     generated += sorted({d["bump"]["lef"] for d in defs.values() if d.get("bump")})
@@ -1648,12 +1665,13 @@ def _write_3dblox(assembly, out_dir, name, parsed_pins, loaded_views,
                         die_views=loaded_views, die_boxes=die_boxes),
             encoding="utf-8")
         extra_paths.append(bmap_path)
-    for lef_name, method in sorted({
-            (d["bump"]["lef"], d["bump"]["method"])
+    for lef_name, method, cell in sorted({
+            (d["bump"]["lef"], d["bump"]["method"], d["bump"]["cell"])
             for d in bump_defs.values()}):
         lef_path = out_dir / lef_name
         try:
-            lef_text = generator.render_bump_lef(method, ROUTE_LAYER_NAME)
+            lef_text = generator.render_bump_lef(method, ROUTE_LAYER_NAME,
+                                                 macro_name=cell)
         except KeyError as exc:
             raise ExportError(
                 "connection method %r is not in the interconnect PDK "
