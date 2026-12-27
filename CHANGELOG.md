@@ -9,6 +9,10 @@ other, and move when one of the files changes.
 
 The four `config/*.json` do not change and stay at 0.3.0.
 
+- Added `checks/dies_vs_placement.py`, which compares the dies drawn in a
+  finished assembly GDS with the places its `.chiplet` records. A die that is
+  moved, turned, mirrored in another way, missing, drawn without a record or
+  drawn with other shapes is a finding (exit 1). See `checks/README.md`.
 - `checks/assembly_admission.py --profile strict` needs strict admission API
   revision 5 (`chiplet-format-io` 1.43.0) and no longer accepts revision 4. The
   revision 5 reader reads die contract 1.3, where a supply domain may state its
