@@ -366,11 +366,14 @@ def test_an_interposer_without_dies_is_clean(case, capsys):
     assert case.check(capsys) == (0, [], "")
 
 
-def test_a_component_that_is_not_a_die_is_left_alone(case, capsys):
-    case.extra_components.append({"id": "R1", "type": "passive",
-                                  "layout": "beta.gds"})
+@pytest.mark.parametrize("flip", [True, False])
+@pytest.mark.parametrize("keys", [
+    {"layout": "beta.gds"},
+    {"layout": "part.gds", "metadata": {"assembly_view_layout": "beta.gds"}}])
+def test_a_component_that_is_not_a_die_is_left_alone(case, capsys, flip, keys):
+    case.extra_components.append({"id": "R1", "type": "passive", **keys})
     case.die("U1", "alpha", 700.0, 800.0)
-    case.draw("R1", "beta", -400.0, 100.0, flip=False)    # over the edge
+    case.draw("R1", "beta", -400.0, 100.0, flip=flip)     # over the edge
     assert case.check(capsys) == (0, [], "")
 
 

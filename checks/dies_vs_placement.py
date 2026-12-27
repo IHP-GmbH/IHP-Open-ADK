@@ -51,7 +51,7 @@ import sys
 import traceback
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 CHECKS_DIR = Path(__file__).resolve().parent
 if str(CHECKS_DIR) not in sys.path:
@@ -90,9 +90,20 @@ def _layer_key(info) -> Tuple[int, int]:
     return info.layer, info.datatype
 
 
+def _view(comp: Dict[str, Any]) -> Optional[str]:
+    """The abstract a component is drawn from, when it names one."""
+    return (comp.get("metadata") or {}).get("assembly_view_layout")
+
+
 def _cell_name(ref: Any, layout: Any) -> str:
     """The cell the GDS export makes for a component."""
     return "%s_%s" % (ref, Path(str(layout)).stem)
+
+
+def _made_for(cell_name: str, component_cell: str) -> bool:
+    """True for a component's cell, flipped or renamed by KLayout too."""
+    names = (component_cell, component_cell + FLIPPED)
+    return cell_name in names or _base(cell_name) in names
 
 
 def _kdb():
@@ -139,8 +150,7 @@ class Die:
         return _cell_name(self.ref, self.layout)
 
     def owns(self, cell_name: str) -> bool:
-        return (cell_name == self.cell or _base(cell_name) == self.cell
-                or self.flipped_in(cell_name))
+        return _made_for(cell_name, self.cell)
 
     def flipped_in(self, cell_name: str) -> bool:
         """True when the cell holds the shapes already mirrored and turned."""
@@ -191,7 +201,7 @@ def recorded_dies(assembly: Dict[str, Any], dbu: float) -> List[Die]:
                 "Write anchor: gds_origin and the position of the die "
                 "layout's own origin." % (ref, comp.get("anchor")))
         x, y, rotation, mirrored = pvp._die_placement(comp)
-        view = (comp.get("metadata") or {}).get("assembly_view_layout")
+        view = _view(comp)
         if not (view or comp.get("layout")):
             raise CheckError(
                 "die %r names no layout file, so the name of its cell is not "
@@ -317,9 +327,10 @@ class Comparison:
         components = assembly.get("components") or []
         carrier = next((c for c in components
                         if c.get("type") == "interposer"), {})
-        others = {_cell_name(c.get("id"), c["layout"]) for c in components
+        others = [_cell_name(c.get("id"), _view(c) or c.get("layout"))
+                  for c in components
                   if c.get("type") not in ("die", "interposer")
-                  and c.get("layout")}
+                  and (_view(c) or c.get("layout"))]
         self.free, corner = self._sort_top(
             _top(self.layout, carrier.get("top_cell"), gds_path),
             self._interposer_top(carrier), others)
@@ -346,7 +357,7 @@ class Comparison:
             return None
         return _top(layout, carrier.get("top_cell"), path)
 
-    def _sort_top(self, top, alone, others: Set[str]) -> Tuple[List[Drawn], Any]:
+    def _sort_top(self, top, alone, others: List[str]) -> Tuple[List[Drawn], Any]:
         """What may be a die, and the bounding box of the interposer alone.
 
         ``alone`` is the top cell of the interposer's own layout, or None.
@@ -367,7 +378,7 @@ class Comparison:
         for instance in top.each_inst():
             name = instance.cell.name
             recorded = any(die.owns(name) for die in self.dies)
-            if not recorded and _base(name) in others:
+            if not recorded and any(_made_for(name, o) for o in others):
                 continue             # a component that is not a die
             foreign = (name not in cells if alone
                        else _base(name).endswith(FLIPPED))
