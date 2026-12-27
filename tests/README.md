@@ -101,6 +101,14 @@ expected. The in-image verify gate has the binary and runs everything.
   JSON report, and `--gds-pads` extraction. `importorskip`s PyYAML,
   `jsonschema`, and `klayout.db` where needed.
 
+- `test_dies_vs_placement.py`: the check of the drawn dies against the
+  `.chiplet` (`checks/dies_vs_placement.py`). Draws small assemblies with
+  `klayout.db`, with an interposer corner away from (0, 0) and dies over its
+  edge, and works out the die places point by point. Covers moved, turned,
+  unmirrored, scaled, missing, doubled, unrecorded and wrong dies, dies that
+  share a cell name, abstracts, missing layout files, and the exit codes.
+  `importorskip`s PyYAML and `klayout.db`.
+
 ## Migration equivalence gate
 
 The load-bearing invariant is that switching the boundary source must not change
