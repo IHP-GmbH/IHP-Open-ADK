@@ -2138,11 +2138,46 @@ def _demo_chiplet(tmp_path):
     return chiplet2dbx.load_chiplet(path)
 
 
+#: Metal_Test.gds's top-cell bbox, the die of the two-die example that
+#: adk-tools' openroad/verify-live.sh gives these tests.
+METAL_TEST_BOX = [-389.0, -1298.798, 389.0, 1361.202]
+
+
+def _demo(tmp_path):
+    """The assembly, die boxes and pin lists of the demo: the design named by
+    CHIPLET2DBX_DEMO_CHIPLET and CHIPLET2DBX_DEMO_PINS, else the one above."""
+    given = [os.environ.get("CHIPLET2DBX_DEMO_" + name) for name in ("CHIPLET", "PINS")]
+    if not any(given):
+        assembly, box, pins = _demo_chiplet(tmp_path), DEMO_DIE_BOX, DEMO_PINS
+    else:
+        assert all(given), "a demo design needs both its .chiplet and its pins.json"
+        assembly, box, pins = chiplet2dbx.load_chiplet(given[0]), METAL_TEST_BOX, Path(given[1])
+    dies = [c for c in assembly["components"] if c["type"] == "die"]
+    if any(given):
+        assert {c.get("top_cell") for c in dies} == {"Metal_Test"}, "no box for this die"
+    ids = [str(c["id"]) for c in dies]
+    return assembly, dict.fromkeys(ids, box), dict.fromkeys(ids, pins)
+
+
+def test_a_given_demo_design_is_the_one_tested(tmp_path, monkeypatch):
+    given = tmp_path / "given.chiplet"
+    _demo_chiplet(tmp_path)
+    text = (tmp_path / "wire_bond_demo.chiplet").read_text()
+    given.write_text(text.replace("DEMO_DIE", "Metal_Test").replace("id: U1", "id: LEFT"))
+    monkeypatch.setenv("CHIPLET2DBX_DEMO_CHIPLET", str(given))
+    monkeypatch.setenv("CHIPLET2DBX_DEMO_PINS", str(tmp_path / "pins.json"))
+    _assembly, boxes, pins = _demo(tmp_path)
+    assert boxes == {"LEFT": METAL_TEST_BOX, "U2": METAL_TEST_BOX}
+    assert set(pins.values()) == {tmp_path / "pins.json"}
+    monkeypatch.delenv("CHIPLET2DBX_DEMO_PINS")
+    with pytest.raises(AssertionError, match="needs both"):
+        _demo(tmp_path)
+
+
 @needs_openroad_image
 def test_live_check_3dblox_wire_bond_demo(tmp_path):
-    dbv, dbx, _ = chiplet2dbx.export_3dblox(
-        _demo_chiplet(tmp_path), tmp_path,
-        die_boxes={"U1": DEMO_DIE_BOX, "U2": DEMO_DIE_BOX})
+    assembly, boxes, _pins = _demo(tmp_path)
+    dbv, dbx, _ = chiplet2dbx.export_3dblox(assembly, tmp_path, die_boxes=boxes)
     _assert_clean(_run_openroad(tmp_path, dbx.name))
 
 
@@ -2238,9 +2273,8 @@ def test_unknown_manifest_method_fails_loudly(tmp_path):
 
 @needs_openroad_image
 def test_live_check_3dblox_demo_with_bumps(tmp_path):
-    dbv, dbx, _ = _export_with_bumps(
-        _demo_chiplet(tmp_path), tmp_path, {"U1": DEMO_PINS, "U2": DEMO_PINS},
-        {"U1": DEMO_DIE_BOX, "U2": DEMO_DIE_BOX})
+    assembly, boxes, pins = _demo(tmp_path)
+    dbv, dbx, _ = _export_with_bumps(assembly, tmp_path, pins, boxes)
     _assert_clean(_run_openroad(tmp_path, dbx.name))
 
 
