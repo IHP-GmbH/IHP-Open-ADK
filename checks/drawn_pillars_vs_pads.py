@@ -94,7 +94,8 @@ class Shape:
 class Pad:
     """A die pad where the .chiplet puts it, and the shapes drawn for it.
 
-    Pins of one die at one place are one pad with more than one name.
+    Pins of one die at one place are one pad with more than one name. A pad read
+    from a layout without labels has none.
     """
     ref: str
     pins: List[str]
@@ -110,7 +111,7 @@ class Pad:
 
     def named_by(self, entry: "Entry") -> bool:
         return entry.ref == self.ref and (entry.pin in self.pins
-                                          or self.pins == [""])
+                                          or not self.pins)
 
 
 @dataclass
@@ -310,10 +311,11 @@ class PillarComparison:
             for pin in pvp.transform_pads(die, die_pads[ref]):
                 x, y = pin["x_um"] / self.dbu, pin["y_um"] / self.dbu
                 pad = next(of_die.at(x, y, 0.5), None)
-                if pad:
+                if not pad:
+                    pad = Pad(ref, [], x, y, method)
+                    of_die.add(pad)
+                if pin["name"]:
                     pad.pins.append(pin["name"])
-                else:
-                    of_die.add(Pad(ref, [pin["name"]], x, y, method))
             pads += of_die.rest()
         return pads
 
@@ -451,10 +453,11 @@ class PillarComparison:
             if (pad.named_by(entry) and entry.shift is not None
                     and abs(drawn - entry.shift) <= math.hypot(self.limit,
                                                                self.limit)):
+                pin = ", pin " + ", ".join(pad.pins) if pad.pins else ""
                 self.warnings.append(
-                    "die %s, pin %s: the export moved this %s by %.3f um from its "
+                    "die %s%s: the export moved this %s by %.3f um from its "
                     "die pad to keep the smallest distance between %ss"
-                    % (pad.ref, ", ".join(pad.pins), pad.method.kind,
+                    % (pad.ref, pin, pad.method.kind,
                        entry.shift * self.dbu, pad.method.kind))
                 return
         self._moved(pad, shape, "the %s" % pad.method.kind)

@@ -126,7 +126,7 @@ class Case:
                 "dbu_um": 0.001, "pins": [
                     {"name": n, "center_x_dbu": x * 1000, "center_y_dbu": y * 1000}
                     for pin, (x, y) in pads.items()
-                    for n in [pin, self.names.get((ref, pin))] if n]}))
+                    for n in self.names.get((ref, pin), [pin])]}))
         layout.write(str(self.folder / "complete.gds"))
         (self.folder / "methods.json").write_text(json.dumps(self.registry))
         (self.folder / "complete.pillars.json").write_text(json.dumps({
@@ -338,7 +338,7 @@ def test_a_pillar_under_a_die_without_a_method(case, capsys):
 
 
 def test_two_names_on_one_pad(case, capsys):
-    case.names = {("U2", "C"): "C2"}
+    case.names = {("U2", "C"): ["C", "C2"]}
     assert case.check(capsys) == (0, [], "")
     case.record["U2", "C2"] = {**case.record["U2", "C"], "pin_name": "C2"}
     assert case.check(capsys) == (0, [], "")
@@ -346,6 +346,19 @@ def test_two_names_on_one_pad(case, capsys):
     assert case.check(capsys)[:2] == (1, [
         "MISSING [U2 C, C2]: no solder bump is drawn at the die pad, (2100.000, "
         "600.000) um."])
+
+
+def test_pads_without_a_name(case, capsys):
+    """As read from a die layout without labels; a ring around a pad gives two."""
+    case.names = {("U2", "C"): ["", ""]}
+    assert case.check(capsys) == (0, [], "")
+    place = shifted(PLACES["U2", "C"], 5)
+    case.drawn["U2", "C"][0] = place
+    case.record["U2", "C"].update(x_um=place[0], moved_by_auto_resolve=True,
+                                  auto_resolve_shift_um=5.0)
+    code, lines, warnings = case.check(capsys)
+    assert (code, lines) == (0, [])
+    assert warnings.startswith("WARNING: die U2: the export moved this solder bump")
 
 
 def test_the_interposer_layout_is_not_there(case, capsys):
