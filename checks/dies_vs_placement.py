@@ -318,6 +318,7 @@ class Comparison:
         self.folder = Path(folder)
         self.findings: List[Dict[str, Any]] = []
         self.warnings: List[str] = []
+        self.no_interposer = ""     # why the interposer was not compared
         self.files: Dict[Path, Any] = {}    # a cell lives as long as its layout
         gds_path = Path(gds_path)
         if not gds_path.is_file():
@@ -331,9 +332,9 @@ class Comparison:
                   for c in components
                   if c.get("type") not in ("die", "interposer")
                   and (_view(c) or c.get("layout"))]
+        self.top = _top(self.layout, carrier.get("top_cell"), gds_path)
         self.free, corner = self._sort_top(
-            _top(self.layout, carrier.get("top_cell"), gds_path),
-            self._interposer_top(carrier), others)
+            self.top, self._interposer_top(carrier), others)
         if corner.empty():
             raise CheckError("the assembly GDS %s holds no interposer: nothing "
                              "is drawn beside the dies" % gds_path)
@@ -350,6 +351,7 @@ class Comparison:
         try:
             layout, path = self._open(carrier.get("layout"))
         except NoFile as exc:
+            self.no_interposer = str(exc)
             self.warnings.append(
                 "the interposer was not compared: %s. A die without a record "
                 "is reported only when its cell name ends in %s"
