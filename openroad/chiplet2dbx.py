@@ -1686,9 +1686,8 @@ def _write_3dblox(assembly, out_dir, name, parsed_pins, loaded_views,
     if pillars is not None:
         if loaded_views or top_verilog is not None:
             raise ExportError(
-                "a pillar manifest goes with pin lists only: the system top "
-                "of dies with eda-views records does not connect the "
-                "interposer")
+                "--pillars works with --pins only; it cannot be combined with "
+                "--views or --top-verilog")
         if not (assembly.get("netlist") or {}).get("nets"):
             raise ExportError(
                 "the assembly has no netlist, so no bump would be on a net; "
@@ -1832,16 +1831,16 @@ def parse_args(argv=None):
                         help="system top Verilog named in the .3dbx Design, "
                              "after it is checked against the records")
     parser.add_argument("--pillars", default=None, metavar="PILLARS_JSON",
-                        help="the assembly's pillar manifest (*.pillars.json): "
-                             "gives the interposer its bumps, so that the "
-                             "check compares them with the dies'; needs --pins "
-                             "for each die with pillars, and a netlist; also "
-                             "writes the system top and <name>.check.tcl, "
-                             "which runs the check")
+                        help="the assembly's pillar manifest (*.pillars.json). "
+                             "Gives the interposer its bumps, so that OpenROAD "
+                             "can compare them with the dies' bumps. Needs "
+                             "--pins for each die with pillars, and a netlist. "
+                             "Also writes the system top <name>.v and "
+                             "<name>.check.tcl, which runs the check")
     parser.add_argument("--netlist", default=None, metavar="CHIPLET",
                         help="the .chiplet of the design this assembly was "
-                             "made from; its netlist block is used, for an "
-                             "assembly that carries none")
+                             "made from. Its netlist block is used, for an "
+                             "assembly that has none")
     return parser.parse_args(argv)
 
 

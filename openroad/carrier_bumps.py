@@ -83,8 +83,10 @@ def with_netlist(assembly: Dict[str, Any], design: Dict[str, Any]
 
     if dies(assembly) != dies(design):
         raise ExportError(
-            "the file given with --netlist has the dies %s and the assembly "
-            "has %s" % (dies(design), dies(assembly)))
+            "the file given with --netlist describes another assembly: its "
+            "dies are %s, the assembly's are %s" % tuple(
+                ", ".join("%s (%s)" % die for die in sorted(dies(doc).items()))
+                for doc in (design, assembly)))
     return dict(assembly, netlist=design["netlist"])
 
 
@@ -109,8 +111,9 @@ def carrier_rows(pillars: Sequence[Dict[str, Any]], corner: Sequence[float],
     without = refs - set(die_pins)
     if without:
         raise ExportError(
-            "%s have pillars and no pin list; give --pins for each"
-            % ", ".join(sorted(without)))
+            "no pin list for %s, which the pillar manifest has pillars of; "
+            "add %s" % (", ".join(sorted(without)), " ".join(
+                "--pins %s=PINS_JSON" % ref for ref in sorted(without))))
     nets = {ref: nets_of(ref) for ref in refs}
     names = identifiers(["%s_%s" % (p["device_ref"], p["pin_name"])
                          for p in pillars])
@@ -135,9 +138,9 @@ def render_top_verilog(model: Dict[str, Any]) -> str:
     for inst in model["instances"]:
         if identifiers([inst["name"]]) != [inst["name"]]:
             raise ExportError(
-                "component id %r is not a Verilog identifier, so the target "
-                "could not find it in the system top; rename it"
-                % inst["name"])
+                "component id %r cannot be used in the Verilog system top; use "
+                "only letters, digits and _, do not start with a digit, and "
+                "do not use a Verilog keyword" % inst["name"])
     defs = model["defs"]
     bumps = {name: [row for row in (entry.get("bump") or {}).get("rows", [])
                     if row["net"] != "-"] for name, entry in defs.items()}

@@ -171,8 +171,8 @@ def _odd_id(assembly):
 
 @pytest.mark.parametrize("edit, kwargs, message", [
     (_without_netlist, {}, "no netlist"),
-    (_odd_id, {}, "'carrier-1' is not a Verilog identifier"),
-    (None, {"die_pins": {"D1": PINS["D1"]}}, "D2 have pillars and no pin list"),
+    (_odd_id, {}, "'carrier-1' cannot be used"),
+    (None, {"die_pins": {"D1": PINS["D1"]}}, "no pin list for D2, .* --pins D2=PINS_JSON"),
     (None, {"pillars": [dict(device_ref="U9", pin_name="A", x_um=1.0, y_um=1.0,
                              method="cupillar_opt1")]}, "pillars of U9"),
     (None, {"pillars": []}, "has no pillars"),
@@ -188,7 +188,7 @@ def test_refusals_write_nothing(tmp_path, monkeypatch, edit, kwargs, message):
 
 
 def test_dies_with_records_are_refused(tmp_path):
-    with pytest.raises(ExportError, match="goes with pin lists only"):
+    with pytest.raises(ExportError, match="works with --pins only"):
         export_views_fixture(tmp_path, pillars=pillars_of(pair()))
 
 
@@ -206,7 +206,7 @@ def _files(tmp_path, assembly, design):
 
 @pytest.mark.parametrize("edit, message", [
     (None, None),
-    (lambda design: design["components"][1].update(top_cell="OTHER"), "has the dies"),
+    (lambda design: design["components"][1].update(top_cell="OTHER"), r"dies are D1 \(OTHER\), D2 \(DIE_B\), the assembly's are D1 \(DIE_A\)"),
     (_without_netlist, "has no netlist"),
 ])
 def test_netlist_comes_from_the_design(tmp_path, monkeypatch, edit, message):
