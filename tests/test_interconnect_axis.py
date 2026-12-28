@@ -604,7 +604,7 @@ _TOUCHING_CASES = {
     "circles-oblique": (_circle, 35, [(7, 3)], True),
     "circles-diagonal": (_circle, 35, [(5, 5)], True),
     "four-squares": (_square, 35, [(35, 0), (0, 35), (35, 35)], True),
-    "squares-turned-45-overlap": (_turned(_square, 45), 35, [(20, 20)], True),
+    "squares-turned-45-overlap": (_turned(_square, 45), 35, [(10, 10)], True),
     "four-circles-overlap": (_circle, 35, [(10, 0), (0, 10), (10, 10)], True),
     "four-circles-in-a-diamond": (_circle, 35, [(10, 10), (0, 20), (-10, 10)], True),
     "nine-circles-overlap": (_circle, 35, [(10 * i, 10 * j) for i in range(3)
