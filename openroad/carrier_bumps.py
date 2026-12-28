@@ -118,7 +118,7 @@ def _check_die(die: Dict[str, Any], methods: set, pillar_pins: set,
             "add --pins %s=PINS_JSON" % (ref, ref))
     if methods != {connection}:
         raise ExportError(
-            "%s is mounted with %s, and its pillars in the pillar manifest are "
+            "%s is mounted with %s, but the pillar manifest gives it pillars of "
             "%s" % (ref, connection, ", ".join(sorted(methods))))
     pads = {pin["name"] for pin in pins}
     for names, source in ((pillar_pins, "pillar manifest"), (set(nets), "netlist")):

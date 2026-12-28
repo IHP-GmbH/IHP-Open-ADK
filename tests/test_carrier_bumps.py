@@ -216,7 +216,8 @@ def pillar_of_no_pad(assembly, pillars):
     (no_pillars, "list of pillars is empty"),
     (another_die, "pillars of U9"),
     (die_without_pillars, "has no pillars of D2"),
-    (another_method, "D1 is mounted with cupillar_opt1, .* cupillar_opt1, cupillar_opt2"),
+    (another_method, "D1 is mounted with cupillar_opt1, but .* pillars of "
+                     "cupillar_opt1, cupillar_opt2"),
     (netlist_of_other_pads, r"netlist names 1 pad\(s\) of D1 .*: 'VDDX'"),
     (pillar_of_no_pad, r"pillar manifest names 1 pad\(s\) of D1 .*: ''"),
 ])
