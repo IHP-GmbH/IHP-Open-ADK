@@ -94,4 +94,6 @@ declared-skips = [
     {reason = "docker or the pinned", nodeid = "tests/test_chiplet2dbx.py::test_live_views_def_is_read", tiers = ["T2"]},
     {reason = "docker or the pinned", nodeid = "tests/test_chiplet2dbx.py::test_live_views_bump_moves_a_fixed_pad", tiers = ["T2"]},
     {reason = "docker or the pinned", nodeid = "tests/test_chiplet2dbx.py::test_live_views_top_is_read", tiers = ["T2"]},
+    {reason = "docker or the pinned", nodeid = "tests/test_carrier_bumps.py::test_live_check_sees_a_die_in_the_wrong_place", tiers = ["T2"]},
+    {reason = "docker or the pinned", nodeid = "tests/test_carrier_bumps.py::test_live_check_sees_two_nets_exchanged", tiers = ["T2"]},
 ]
