@@ -25,9 +25,8 @@
 #     IXN.unassociated instead of being silently unchecked.
 #
 # interconnect_region defaults to chiplet_attachment_input; an adapter MAY
-# narrow it. The pitch->space conversion mirrors the interposer deck
-# (6_9_copperpillar.drc, rule Padc.e): KLayout has no native pitch check, so
-# min_space = pitch - pad_size (conservative for pads larger than pad_size).
+# narrow it. The pitch is measured from centre to centre, so an opening of
+# another size than IXN_pad_size is judged at its true pitch.
 
 logger.info('ADK: starting interconnect-axis DRC checks')
 
@@ -38,6 +37,13 @@ ixn_region = (defined?(interconnect_region) && !interconnect_region.nil?) ? inte
 # measures a few nm short of it. Same 10 nm discretization tolerance as the
 # interposer deck's circle checks (6_9_copperpillar.drc Padc.c).
 ixn_circle_tol = 0.01
+
+# Pairs of openings with centres nearer than the pitch. extent_refs draws a
+# square of 2 dbu on the centre of each opening's bounding box; the space
+# between two squares is the pitch less that width.
+ixn_pitch_check = lambda do |openings, pitch|
+  openings.extent_refs(:center).space(pitch.um - ixn_circle_tol - 2 * dbu, euclidian)
+end
 
 ixn_per_method = (defined?(ixn_methods) && !ixn_methods.nil?) ? ixn_methods : nil
 ixn_has_adapter = defined?(interconnect_adapter) && !interconnect_adapter.nil?
@@ -63,6 +69,7 @@ if ixn_per_method
   end
 
   ixn_method_regions = {}
+  ixn_method_openings = {}   # whole, also where one crosses the die's boundary
   ixn_method_ids.each do |mid|
     dies = ixn_per_method[mid]['dies']
     poly = polygon_layer
@@ -72,6 +79,7 @@ if ixn_per_method
       poly.insert(RBA::Polygon.new(pts))
     end
     ixn_method_regions[mid] = ixn_region & poly
+    ixn_method_openings[mid] = ixn_region.overlapping(poly)
   end
 
   ixn_method_ids.each do |mid|
@@ -89,7 +97,7 @@ if ixn_per_method
     raise "Interconnect method '#{mid}': IXN_pitch (#{ixn_pitch_value}) must " \
           "exceed IXN_pad_size (#{ixn_pad_size})." if ixn_pitch_value <= ixn_pad_size
     logger.info("ADK: IXN.e.#{mid}")
-    ixn_e = region.space((ixn_pitch_value - ixn_pad_size).um - ixn_circle_tol, euclidian)
+    ixn_e = ixn_pitch_check.call(ixn_method_openings[mid], ixn_pitch_value)
     ixn_e.output("IXN.e.#{mid}", "IXN.e.#{mid} : Min. attachment-point pitch for #{mid} is #{ixn_pitch_value} um")
     ixn_e.forget
   end
@@ -126,7 +134,7 @@ if ixn_per_method
     raise "Interconnect adapter: IXN_pitch (#{ixn_pitch_value}) must exceed " \
           "IXN_pad_size (#{ixn_pad_size})." if ixn_pitch_value <= ixn_pad_size
     logger.info('ADK: IXN.e.unclaimed')
-    ixn_e = ixn_unclaimed.space((ixn_pitch_value - ixn_pad_size).um - ixn_circle_tol, euclidian)
+    ixn_e = ixn_pitch_check.call(ixn_region.not_overlapping(ixn_claimed), ixn_pitch_value)
     ixn_e.output('IXN.e.unclaimed', "IXN.e.unclaimed : Min. attachment-point pitch is #{ixn_pitch_value} um (pads outside every method region)")
     ixn_e.forget
 
@@ -173,13 +181,13 @@ else
   ixn_b.output('IXN.b', "IXN.b : Min. attachment-point spacing is #{ixn_b_value} um")
   ixn_b.forget
 
-  # Rule IXN.e -- minimum pitch, converted to a spacing (min_space = pitch - pad_size).
+  # Rule IXN.e -- minimum pitch between the centres of two attachment points.
   logger.info('ADK: IXN.e')
   ixn_pitch_value = interconnect_rules['IXN_pitch'].to_f
   ixn_pad_size    = interconnect_rules['IXN_pad_size'].to_f
   raise "Interconnect adapter: IXN_pitch (#{ixn_pitch_value}) must exceed " \
         "IXN_pad_size (#{ixn_pad_size})." if ixn_pitch_value <= ixn_pad_size
-  ixn_e = ixn_region.space((ixn_pitch_value - ixn_pad_size).um - ixn_circle_tol, euclidian)
+  ixn_e = ixn_pitch_check.call(ixn_region, ixn_pitch_value)
   ixn_e.output('IXN.e', "IXN.e : Min. attachment-point pitch is #{ixn_pitch_value} um")
   ixn_e.forget
 end

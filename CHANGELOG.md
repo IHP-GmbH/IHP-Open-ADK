@@ -7,8 +7,17 @@ other, and move when one of the files changes.
 
 ## 0.4.0
 
-The four `config/*.json` do not change and stay at 0.3.0.
+Two assembly rules see more than they did: a layout with dies that touch, or
+with small openings nearer than the pitch, passed before and is a finding now.
+All four `config/*.json` move to 0.4.0; no rule value changes.
 
+- `ASM.b` reports two dies that touch, along an edge or at a corner. It used to
+  read dies that share an edge as one outline and found nothing.
+- `IXN.e` (also per method and `.unclaimed`) measures the pitch between the
+  centres of the drawn openings. It used to test the gap against `IXN_pitch`
+  less `IXN_pad_size`, so openings smaller than `IXN_pad_size` passed below the
+  pitch, and larger ones failed at a legal pitch. An opening across a die's edge
+  is measured at the centre of its whole outline.
 - Added `checks/dies_vs_placement.py`, which compares the dies drawn in a
   finished assembly GDS with the places its `.chiplet` records. A die that is
   moved, turned, mirrored in another way, missing, drawn without a record or

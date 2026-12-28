@@ -13,6 +13,7 @@ binaries and no real PDK.
 """
 
 import json
+import math
 import shutil
 import subprocess
 import sys
@@ -508,3 +509,79 @@ def test_abort_exits_2_with_an_engine_diagnostic(tmp_path):
         f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}")
     # Whatever the aborted deck left behind carries no finding.
     assert not report.is_file() or not get_rules_with_violations(report)
+
+
+# ---------------------------------------------------------------------------
+# The pitch is a distance between centres. The method's numbers are 40 um of
+# spacing, 75 um of pitch and an opening of 35 um. With openings of 35 um the
+# two rules ask for the same thing; only another size tells them apart.
+# ---------------------------------------------------------------------------
+
+def _square(size, x, y):
+    half = _um(size) // 2
+    return kdb.Polygon(kdb.Box(_um(x) - half, _um(y) - half,
+                               _um(x) - half + _um(size), _um(y) - half + _um(size)))
+
+
+def _circle(size, x, y, points=256):
+    """A circle with its corners on the grid, as the exporter draws one."""
+    step = 2 * math.pi / points
+    return kdb.Polygon([kdb.Point(_um(x + size / 2 * math.cos(i * step)),
+                                  _um(y + size / 2 * math.sin(i * step)))
+                        for i in range(points)])
+
+
+def _pitch_layout(gds, openings):
+    ly = kdb.Layout()
+    ly.dbu = 0.001
+    top = ly.create_cell("TOP")
+    for opening in openings:
+        top.shapes(ly.layer(*ATTACHMENT_LAYER)).insert(opening)
+    ly.write(str(gds))
+
+
+_DIAGONAL = 1 / math.sqrt(2)
+_PITCH_CASES = {
+    # name: (outline, size, dx, dy, the rules that must fail)
+    "small-openings-too-near": (_square, 30, 72, 0, {"IXN.e"}),
+    "small-openings-diagonal": (_circle, 30, 72 * _DIAGONAL, 72 * _DIAGONAL, {"IXN.e"}),
+    # The corners of the squares are 26.5 um apart, their centres 76 um.
+    "square-openings-diagonal": (_square, 35, 76 * _DIAGONAL, 76 * _DIAGONAL, {"IXN.b"}),
+    "just-under": (_circle, 35, 74.98, 0, {"IXN.b", "IXN.e"}),
+    "at-the-pitch": (_circle, 35, 75, 0, set()),
+    "just-over": (_circle, 35, 75.08, 0, set()),
+    "circles-diagonal": (_circle, 35, 75.002 * _DIAGONAL, 75.002 * _DIAGONAL, set()),
+    "odd-width": (_square, 34.999, 75, 0, set()),
+    "large-openings-legal-pitch": (_square, 40, 76, 0, {"IXN.b"}),
+}
+
+
+@pytest.mark.parametrize("place", ["assembly", "method", "unclaimed"])
+@pytest.mark.parametrize("case", _PITCH_CASES)
+def test_pitch_is_measured_between_centres(tmp_path, case, place):
+    outline, size, dx, dy, rules = _PITCH_CASES[case]
+    gds = tmp_path / "pitch.gds"
+    _pitch_layout(gds, [outline(size, 200, 200), outline(size, 200 + dx, 200 + dy)])
+    die = _boundary("U1", 0, 0, 500, 500)
+    if place == "unclaimed":
+        die = _boundary("U1", 2000, 0, 2500, 500)
+    methods = _write_sidecars(gds, [die], {"m": dict(COARSE, dies=["U1"])})
+    ending = {"assembly": "", "method": ".m", "unclaimed": ".unclaimed"}[place]
+    found = _checked(gds, tmp_path / "run", 1 if rules else 0,
+                     interconnect_adapter=None if place == "method" else "ihp_cupillar",
+                     interconnect_methods=None if place == "assembly" else methods)
+    assert found == {rule + ending for rule in rules}
+
+
+@pytest.mark.parametrize("pitch, too_near", [(72, True), (76, False)])
+def test_pitch_takes_the_centre_of_an_opening_across_the_die_edge(tmp_path, pitch, too_near):
+    """One opening has 10 um of its 35 um outside the die, so the part inside has
+    its centre 5 um nearer to the next opening than the whole one."""
+    gds = tmp_path / "edge.gds"
+    _pitch_layout(gds, [_square(35, 492.5, 200), _square(30, 492.5 - pitch, 200)])
+    methods = _write_sidecars(gds, [_boundary("U1", 0, 0, 500, 500)],
+                              {"m": dict(COARSE, IXN_spacing=30.0, dies=["U1"])})
+    found = _checked(gds, tmp_path / "run", 1, interconnect_adapter="ihp_cupillar",
+                     interconnect_methods=methods)
+    assert "ASM.f" in found and "IXN.e.unclaimed" not in found, sorted(found)
+    assert ("IXN.e.m" in found) == too_near, sorted(found)

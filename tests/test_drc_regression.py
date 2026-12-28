@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import _emit
 from run_drc import SUPPORTED_MANIFEST_VERSION, get_rules_with_violations
 
 ADK_ROOT = Path(__file__).resolve().parents[1]
@@ -89,6 +90,24 @@ def test_assembly_too_close_triggers_asm_b(fixture_layouts, test_adapter, tmp_pa
     assert violations == {"ASM.b"}, (
         f"Expected ASM.b only on assembly_too_close, got: {sorted(violations)}"
     )
+
+
+@pytest.mark.parametrize("second, expected", [
+    ((200, 0, 400, 200), {"ASM.b"}),               # a whole edge in common
+    ((200, 100, 400, 300), {"ASM.b"}),             # part of an edge
+    ((200, 200, 400, 400), {"ASM.b"}),             # one corner
+    ((200.001, 0, 400.001, 200), {"ASM.b"}),
+    ((199.999, 0, 399.999, 200), {"ASM.a"}),
+    ((399.999, 0, 599.999, 200), {"ASM.b"}),
+    ((400, 0, 600, 200), set()),
+], ids=["edge", "part-of-edge", "corner", "1nm-gap", "1nm-overlap",
+        "just-under", "at-the-limit"])
+@pytest.mark.parametrize("legacy", [False, True], ids=["manifest", "legacy"])
+def test_asm_b_from_overlap_to_the_limit(test_adapter, tmp_path, second, expected, legacy):
+    """Dies that touch have no space between them; ASM.b must say so."""
+    gds = tmp_path / "pair.gds"
+    _emit(gds, boundary_boxes=[(0, 0, 200, 200), second], pad_boxes=[])
+    assert _violations(gds, test_adapter, tmp_path / "run", legacy=legacy) == expected
 
 
 def test_assembly_too_small_triggers_asm_e(fixture_layouts, test_adapter, tmp_path):
