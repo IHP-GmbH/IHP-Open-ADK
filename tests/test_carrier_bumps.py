@@ -49,11 +49,19 @@ def pair():
 
 
 def pillars_of(assembly):
-    """Where the pillars belong: a flipped die shows its pads mirrored in x."""
-    at = {c["id"]: c["position"] for c in assembly["components"]}
-    return [{"device_ref": ref, "pin_name": pin["name"], "method": "cupillar_opt1",
-             "x_um": at[ref]["x"] - pin["x_um"], "y_um": at[ref]["y"] + pin["y_um"]}
-            for ref, pins in PINS.items() for pin in pins]
+    """Where the pillars belong: a flipped die shows its pads mirrored in x,
+    then turned with it."""
+    turned = {0: lambda x, y: (x, y), 90: lambda x, y: (-y, x),
+              180: lambda x, y: (-x, -y), 270: lambda x, y: (y, -x)}
+    pillars = []
+    for die in assembly["components"][1:]:
+        at, turn = die["position"], turned[die["rotation"]["z"]]
+        for pin in PINS[die["id"]]:
+            x, y = turn(-pin["x_um"], pin["y_um"])
+            pillars.append({"device_ref": die["id"], "pin_name": pin["name"],
+                            "method": "cupillar_opt1",
+                            "x_um": at["x"] + x, "y_um": at["y"] + y})
+    return pillars
 
 
 def swapped(assembly):
@@ -155,19 +163,13 @@ def test_check_script_has_one_rule_per_pair_of_bump_macros(tmp_path, monkeypatch
         'on the same point."']
 
 
-@pytest.mark.parametrize("turn, place", [
-    (0, lambda x, y: (-x, y)), (90, lambda x, y: (-y, -x)),
-    (180, lambda x, y: (x, -y)), (270, lambda x, y: (y, x))])
-def test_script_says_where_nets_are_compared(tmp_path, monkeypatch, turn, place):
+@pytest.mark.parametrize("turn", [0, 90, 180, 270])
+def test_script_says_where_nets_are_compared(tmp_path, monkeypatch, turn):
     """In every turn a pad meets its pillar; one 0.4 um off, within the rule's
     tolerance, does not, and the target compares no net there."""
     assembly = pair()
-    d1 = assembly["components"][1]
-    d1["rotation"]["z"] = float(turn)
+    assembly["components"][1]["rotation"]["z"] = float(turn)
     pillars = pillars_of(assembly)
-    for pillar, pin in zip(pillars, PINS["D1"]):
-        dx, dy = place(pin["x_um"], pin["y_um"])
-        pillar.update(x_um=d1["position"]["x"] + dx, y_um=d1["position"]["y"] + dy)
     pillars[0]["x_um"] += 0.4
     export(tmp_path, monkeypatch, assembly, pillars=pillars)
     assert "Nets compared at 5 of 6 die bumps" in (tmp_path / "a.check.tcl").read_text()
@@ -188,6 +190,10 @@ def odd_id(assembly, pillars):
 
 def no_pillars(assembly, pillars):
     pillars.clear()
+
+
+def die_array(assembly, pillars):
+    assembly["components"][1]["type"] = "die_array"
 
 
 def another_die(assembly, pillars):
@@ -215,6 +221,7 @@ def pillar_of_no_pad(assembly, pillars):
     (odd_id, "'carrier-1' cannot be used"),
     (no_pillars, "list of pillars is empty"),
     (another_die, "pillars of U9"),
+    (die_array, "supports die and interposer components only"),
     (die_without_pillars, "has no pillars of D2"),
     (another_method, "D1 is mounted with cupillar_opt1, but .* pillars of "
                      "cupillar_opt1, cupillar_opt2"),
@@ -312,11 +319,19 @@ def run_written_check(tmp_path, assembly, pillars):
     return _run_openroad(tmp_path, script.name, read="source %s")
 
 
+def moved_in_the_interposers_technology(assembly):
+    """Both sides then have the same bump cell, and the rule names it twice."""
+    interposer, d1 = assembly["components"][:2]
+    d1["technology"] = interposer["technology"]
+    moved(assembly)
+
+
 # What the target reports: no edit, nothing; each edit, the pads and pillars
 # without a counterpart within 1 um. The two dies' pads differ in place, so
 # after a swap no pad meets a pillar, and no net is compared.
 @needs_openroad_image
-@pytest.mark.parametrize("edit, unmatched", [(None, 0), (swapped, 12), (moved, 6)])
+@pytest.mark.parametrize("edit, unmatched", [
+    (None, 0), (swapped, 12), (moved, 6), (moved_in_the_interposers_technology, 6)])
 def test_live_check_sees_a_die_in_the_wrong_place(tmp_path, edit, unmatched):
     assembly = pair()
     pillars = pillars_of(assembly)
@@ -331,8 +346,11 @@ def test_live_check_sees_a_die_in_the_wrong_place(tmp_path, edit, unmatched):
 
 
 @needs_openroad_image
-def test_live_check_sees_two_nets_exchanged(tmp_path):
+@pytest.mark.parametrize("turn", [0, 90, 270])
+def test_live_check_sees_two_nets_exchanged(tmp_path, turn):
+    """In a turned die too, the target finds pads and pillars on one point."""
     assembly = pair()
+    assembly["components"][1]["rotation"]["z"] = float(turn)
     pillars = pillars_of(assembly)
     pillars[0]["pin_name"], pillars[1]["pin_name"] = (
         pillars[1]["pin_name"], pillars[0]["pin_name"])
@@ -340,3 +358,4 @@ def test_live_check_sees_two_nets_exchanged(tmp_path):
     found = {line for line in output.splitlines() if "[WARNING ODB-0208]" in line}
     assert len(found) == 2, output
     assert "alignment marker" not in output
+    assert "Nets compared at 6 of 6 die bumps" in output
