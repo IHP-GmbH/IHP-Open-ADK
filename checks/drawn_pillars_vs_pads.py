@@ -20,7 +20,9 @@ What is read from where:
   - What one pillar consists of, and its sizes: the method the die names with
     ``connection``, from the same registry.
   - The pillar record gives pin names, and the reason for a pillar that the
-    export moved to keep the smallest distance. It never gives a place.
+    export moved to keep the smallest distance. It is never taken as the place
+    where a pillar belongs. A pillar away from every pad goes to the pad the
+    record names, or else to one nearer than the method's pitch.
 
 The limit, in x and in y, is half a step of the manufacturing grid, because the
 export puts each pillar on that grid, plus one step of the layout's own grid for
@@ -90,14 +92,36 @@ class Shape:
 
 @dataclass
 class Pad:
-    """A die pad where the .chiplet puts it, and the shapes drawn for it."""
+    """A die pad where the .chiplet puts it, and the shapes drawn for it.
+
+    Pins of one die at one place are one pad with more than one name.
+    """
     ref: str
-    pin: str
+    pins: List[str]
     x: float
     y: float
     method: Method
     shapes: Dict[Layer, Shape] = field(default_factory=dict)
     found: bool = False       # it has a finding already
+
+    @property
+    def name(self) -> str:
+        return ("%s %s" % (self.ref, ", ".join(self.pins))).strip()
+
+    def named_by(self, entry: "Entry") -> bool:
+        return entry.ref == self.ref and (entry.pin in self.pins
+                                          or self.pins == [""])
+
+
+@dataclass
+class Entry:
+    """One pillar of the record, its place in grid steps."""
+    ref: str
+    pin: str
+    method: str
+    x: float
+    y: float
+    shift: Optional[float]    # how far the export moved it; None: not moved
 
 
 def _text(layer: Layer) -> str:
@@ -147,8 +171,9 @@ class Registry:
         bodies = {}
         for body in self._get(entry, "layers_3d", name):
             layer = self._get(registry, body, name, "layer_registry.")
-            bodies[self._get(layer, "gds_layer", name, body + "."),
-                   self._get(layer, "gds_datatype", name, body + ".")] = (
+            text = "%s/%s" % (self._get(layer, "gds_layer", name, body + "."),
+                              self._get(layer, "gds_datatype", name, body + "."))
+            bodies[self._layer(text, body, name)] = (
                 body, self._size(self._get(diameters, body, name,
                                            "connection_stack.layers."),
                                  "diameter", name, body + "."))
@@ -164,13 +189,13 @@ class Registry:
         copper = any(part.get("material") == "Cu" for part in stack)
         return Method(
             name, PILLAR if copper else SOLDER_BUMP, bodies,
-            {self._layer(layers, role, name): (role, size)
+            {self._layer(self._get(layers, role, name, "fab_anchors layer "),
+                         role, name): (role, size)
              for role, size in sizes.items()},
             self._size(self._get(entry, "pitch_rules", name), "IXN_pitch", name,
                        "pitch_rules."))
 
-    def _layer(self, layers: Any, role: str, method: str) -> Layer:
-        text = self._get(layers, role, method, "fab_anchors layer ")
+    def _layer(self, text: Any, role: str, method: str) -> Layer:
         try:
             number, datatype = map(int, str(text).split("/"))
         except ValueError:
@@ -195,31 +220,36 @@ class Registry:
 
 
 class Places:
-    """Shapes found by the place of their centre."""
+    """Shapes, pads or entries of the record, found by their place."""
 
-    STEP = 1000     # grid steps; wider than any limit
+    STEP = 1000     # grid steps
 
-    def __init__(self, shapes: List[Shape]):
-        self.cells: Dict[Tuple[int, int], List[Shape]] = {}
-        for shape in shapes:
-            self.cells.setdefault(self._cell(shape.x, shape.y), []).append(shape)
+    def __init__(self, items=()):
+        self.cells: Dict[Tuple[int, int], List[Any]] = {}
+        for item in items:
+            self.add(item)
+
+    def add(self, item) -> None:
+        self.cells.setdefault(self._cell(item.x, item.y), []).append(item)
 
     def _cell(self, x: float, y: float) -> Tuple[int, int]:
         return math.floor(x / self.STEP), math.floor(y / self.STEP)
 
-    def at(self, x: float, y: float, limit: float) -> Iterator[Shape]:
-        column, row = self._cell(x, y)
-        for i in (column - 1, column, column + 1):
-            for j in (row - 1, row, row + 1):
-                for shape in self.cells.get((i, j), ()):
-                    if abs(shape.x - x) <= limit and abs(shape.y - y) <= limit:
-                        yield shape
+    def at(self, x: float, y: float, limit: float) -> Iterator[Any]:
+        """The items at most ``limit`` away in x and in y."""
+        left, low = self._cell(x - limit, y - limit)
+        right, high = self._cell(x + limit, y + limit)
+        for i in range(left, right + 1):
+            for j in range(low, high + 1):
+                for item in self.cells.get((i, j), ()):
+                    if abs(item.x - x) <= limit and abs(item.y - y) <= limit:
+                        yield item
 
-    def take(self, shape: Shape) -> None:
-        self.cells[self._cell(shape.x, shape.y)].remove(shape)
+    def take(self, item) -> None:
+        self.cells[self._cell(item.x, item.y)].remove(item)
 
-    def rest(self) -> List[Shape]:
-        return [shape for cell in self.cells.values() for shape in cell]
+    def rest(self) -> List[Any]:
+        return [item for cell in self.cells.values() for item in cell]
 
 
 class PillarComparison:
@@ -240,11 +270,22 @@ class PillarComparison:
                 "--grid-um %g is too coarse for the grid of the assembly GDS, %g "
                 "um. Give the manufacturing grid in um, for example 0.005"
                 % (grid_um, self.dbu))
-        self.record = record["pillars"]
-        components = assembly.get("components") or []
-        self.pads = self._pads_in_place(components, die_pads)
-        self.external = [pad for c in components if c.get("type") == "interposer"
-                         for pad in c.get("io_pads") or []]
+        if self.drawing.no_interposer:
+            self.warnings.append(
+                "the interposer's corner is that of everything drawn beside the "
+                "dies, because %s. If every pillar is reported moved by the "
+                "same distance, provide this file and run the check again"
+                % self.drawing.no_interposer)
+        self.record = [
+            Entry(e["device_ref"], e["pin_name"], e["method"],
+                  e["x_um"] / self.dbu, e["y_um"] / self.dbu,
+                  e["auto_resolve_shift_um"] / self.dbu
+                  if e.get("moved_by_auto_resolve") is True
+                  and e.get("auto_resolve_shift_um") is not None else None)
+            for e in record["pillars"]]
+        self.recorded = Places(self.record)
+        self.pads = self._pads_in_place(assembly.get("components") or [], die_pads)
+        self.pad_places = Places(self.pads)
         self.places = self._drawn_shapes()
         self.drawn = 0
 
@@ -255,7 +296,7 @@ class PillarComparison:
             raise CheckError(
                 "a pad list was given for %s, and the .chiplet has no such die. "
                 "It has: %s" % (", ".join(unknown), ", ".join(sorted(dies))))
-        pads = []
+        pads: List[Pad] = []
         for ref, die in dies.items():
             if not die.get("connection"):
                 continue
@@ -265,9 +306,15 @@ class PillarComparison:
                     "die %s has the connection %s and no pad list. Give one with "
                     "--pins %s=FILE, or --gds-pads %s"
                     % (ref, method.name, ref, ref))
-            pads += [Pad(ref, pad["name"], pad["x_um"] / self.dbu,
-                         pad["y_um"] / self.dbu, method)
-                     for pad in pvp.transform_pads(die, die_pads[ref])]
+            of_die = Places()
+            for pin in pvp.transform_pads(die, die_pads[ref]):
+                x, y = pin["x_um"] / self.dbu, pin["y_um"] / self.dbu
+                pad = next(of_die.at(x, y, 0.5), None)
+                if pad:
+                    pad.pins.append(pin["name"])
+                else:
+                    of_die.add(Pad(ref, [pin["name"]], x, y, method))
+            pads += of_die.rest()
         return pads
 
     def _drawn_shapes(self) -> Dict[Layer, Places]:
@@ -305,7 +352,7 @@ class PillarComparison:
 
     def _of_pad(self, kind: str, pad: Pad, message: str) -> None:
         pad.found = True
-        self._found(kind, ("%s %s" % (pad.ref, pad.pin)).strip(), message)
+        self._found(kind, pad.name, message)
 
     # The comparison.
 
@@ -334,8 +381,8 @@ class PillarComparison:
         for layer, (name, size) in pad.method.layers.items():
             if layer in pad.shapes:
                 continue
-            reach = min(size / self.dbu / 2, Places.STEP)
-            near = min(self.places[layer].at(pad.x, pad.y, reach), default=None,
+            near = min(self.places[layer].at(pad.x, pad.y, size / self.dbu / 2),
+                       default=None,
                        key=lambda s: math.hypot(s.x - pad.x, s.y - pad.y))
             if near:
                 self._give(pad, near)
@@ -355,12 +402,12 @@ class PillarComparison:
         """The shapes no pad has, those on one centre together."""
         rest = [shape for places in self.places.values() for shape in places.rest()]
         rest.sort(key=lambda s: (s.x, s.y, s.layer))
-        groups, seeds = [], Places([])
+        groups, seeds = [], Places()
         by_seed: Dict[int, List[Shape]] = {}
         for shape in rest:
             seed = next(seeds.at(shape.x, shape.y, self.limit), None)
             if seed is None:
-                seeds.cells.setdefault(seeds._cell(shape.x, shape.y), []).append(shape)
+                seeds.add(shape)
                 by_seed[id(shape)] = group = []
                 groups.append(group)
             else:
@@ -373,16 +420,13 @@ class PillarComparison:
         groups = self._groups()
         pairs = []
         for i, pad in enumerate(pads):
-            recorded = {(e["x_um"] / self.dbu, e["y_um"] / self.dbu)
-                        for e in self.record
-                        if (e["device_ref"], e["pin_name"]) == (pad.ref, pad.pin)}
             for j, group in enumerate(groups):
                 if not {s.layer for s in group} & pad.method.layers.keys():
                     continue
                 x, y = group[0].x, group[0].y
                 far = math.hypot(x - pad.x, y - pad.y)
-                named = any(abs(x - rx) <= self.limit and abs(y - ry) <= self.limit
-                            for rx, ry in recorded)
+                named = any(pad.named_by(entry)
+                            for entry in self.recorded.at(x, y, self.limit))
                 if named or far < pad.method.pitch_um / self.dbu:
                     pairs.append((not named, far, i, j))
         taken: Set[int] = set()
@@ -403,17 +447,15 @@ class PillarComparison:
         """A shift the export recorded is a warning, any other a finding."""
         shape = next(iter(pad.shapes.values()))
         drawn = math.hypot(shape.x - pad.x, shape.y - pad.y)
-        for entry in self._entries_at(shape):
-            shift = entry.get("auto_resolve_shift_um")
-            if ((entry["device_ref"], entry["pin_name"]) == (pad.ref, pad.pin)
-                    and entry.get("moved_by_auto_resolve") is True
-                    and shift is not None
-                    and abs(drawn - shift / self.dbu) <= math.hypot(self.limit,
-                                                                    self.limit)):
+        for entry in self.recorded.at(shape.x, shape.y, self.limit):
+            if (pad.named_by(entry) and entry.shift is not None
+                    and abs(drawn - entry.shift) <= math.hypot(self.limit,
+                                                               self.limit)):
                 self.warnings.append(
                     "die %s, pin %s: the export moved this %s by %.3f um from its "
                     "die pad to keep the smallest distance between %ss"
-                    % (pad.ref, pad.pin, pad.method.kind, shift, pad.method.kind))
+                    % (pad.ref, ", ".join(pad.pins), pad.method.kind,
+                       entry.shift * self.dbu, pad.method.kind))
                 return
         self._moved(pad, shape, "the %s" % pad.method.kind)
 
@@ -437,24 +479,13 @@ class PillarComparison:
                        shape.width * self.dbu, shape.height * self.dbu,
                        pad.method.name, size))
 
-    def _external_pad(self, shape: Shape) -> bool:
-        x, y = shape.x * self.dbu, shape.y * self.dbu
-        return any(abs(x - pad["position"]["x"]) <= pad["size"]["x"] / 2
-                   and abs(y - pad["position"]["y"]) <= pad["size"]["y"] / 2
-                   for pad in self.external if pad.get("size"))
-
     def _report_extra(self, groups: List[List[Shape]]) -> None:
         bodies = {l for m in self.registry.methods.values() for l in m.bodies}
-        openings = 0
+        with_pads = {pad.ref for pad in self.pads}
         self.drawn = sum(bool(pad.shapes) for pad in self.pads)
         for group in groups:
             layers, first = {shape.layer for shape in group}, group[0]
-            if not layers & bodies and self._external_pad(first):
-                openings += 1
-                continue
-            pad = next((p for p in self.pads
-                        if abs(p.x - first.x) <= self.limit
-                        and abs(p.y - first.y) <= self.limit), None)
+            pad = next(self.pad_places.at(first.x, first.y, self.limit), None)
             if pad:
                 for layer in sorted(layers):
                     self._of_pad(
@@ -463,18 +494,22 @@ class PillarComparison:
                         "none there" % (_text(layer), self._um(first.x, first.y),
                                         pad.method.name))
                 continue
-            self.drawn += 1
             ref = self._die_over(first)
-            self._found(
-                "EXTRA", ref or "-",
-                "a %s is drawn at %s%s" % (
-                    self.registry.kind(layers), self._um(first.x, first.y),
-                    " under this die, and the die has no pad there" if ref
-                    else ", and no die has a pad there"))
-        if openings:
-            self.warnings.append(
-                "%d opening(s) at recorded external pads were not compared here; "
-                "the external pad check compares them" % openings)
+            if not ref:
+                why = ", and no die has a pad there"
+            elif ref in with_pads:
+                why = " under this die, and the die has no pad there"
+            else:
+                why = (" under this die, and the .chiplet names no attachment "
+                       "method for this die")
+            if layers & bodies:
+                self.drawn += 1
+                what = ["a " + self.registry.kind(layers)]
+            else:
+                what = ["a shape on layer " + _text(l) for l in sorted(layers)]
+            for each in what:
+                self._found("EXTRA", ref or "-", "%s is drawn at %s%s"
+                            % (each, self._um(first.x, first.y), why))
 
     def _die_over(self, shape: Shape) -> Optional[str]:
         origin = self.drawing.origin
@@ -487,20 +522,16 @@ class PillarComparison:
                         return die.ref
         return None
 
-    def _entries_at(self, shape: Shape) -> List[Dict[str, Any]]:
-        return [e for e in self.record
-                if abs(e["x_um"] / self.dbu - shape.x) <= self.limit
-                and abs(e["y_um"] / self.dbu - shape.y) <= self.limit]
-
     def _compare_record(self) -> None:
         """The record against the drawing; a pin is not reported twice."""
-        reported = {(pad.ref, pad.pin) for pad in self.pads if pad.found}
+        reported = {(pad.ref, pin) for pad in self.pads if pad.found
+                    for pin in pad.pins}
         placed = set()
         for pad in self.pads:
             if not pad.shapes:
                 continue
             shape = next(iter(pad.shapes.values()))
-            entries = self._entries_at(shape)
+            entries = list(self.recorded.at(shape.x, shape.y, self.limit))
             placed |= {id(entry) for entry in entries}
             if pad.found:
                 continue
@@ -509,28 +540,27 @@ class PillarComparison:
                 self._of_pad("RECORD", pad, "the %s at %s is not in the pillar "
                              "record" % (kind, where))
             for entry in entries:
-                if entry["device_ref"] != pad.ref or (
-                        pad.pin and entry["pin_name"] != pad.pin):
+                if not pad.named_by(entry):
                     self._of_pad(
                         "OTHER_PIN", pad,
                         "the pillar record names the %s at %s %s %s"
-                        % (kind, where, entry["device_ref"], entry["pin_name"]))
-                elif entry["method"] != pad.method.name:
+                        % (kind, where, entry.ref, entry.pin))
+                elif entry.method != pad.method.name:
                     self._of_pad(
                         "RECORD", pad,
                         "the pillar record gives the method %s, and the .chiplet "
-                        "gives %s" % (entry["method"], pad.method.name))
+                        "gives %s" % (entry.method, pad.method.name))
         for entry in self.record:
-            pin = entry["device_ref"], entry["pin_name"]
+            pin = entry.ref, entry.pin
             if id(entry) in placed or pin in reported:
                 continue
             self._found(
                 "RECORD", "%s %s" % pin,
-                "the pillar record puts a %s at (%.3f, %.3f) um, and no die pad "
-                "has one drawn there"
-                % (self.registry.methods[entry["method"]].kind
-                   if entry["method"] in self.registry.methods else PILLAR,
-                   entry["x_um"], entry["y_um"]))
+                "the pillar record puts a %s at %s, and no die pad has one "
+                "drawn there"
+                % (self.registry.methods[entry.method].kind
+                   if entry.method in self.registry.methods else PILLAR,
+                   self._um(entry.x, entry.y)))
 
     @property
     def kinds(self) -> str:

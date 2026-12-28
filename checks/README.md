@@ -119,9 +119,16 @@ Findings:
 - `RECORD`: a drawn pillar is not in the record, or a recorded one is not drawn,
   or the methods differ.
 
+A pillar away from every pad is reported as `MOVED` for the pad the record names
+there, or else for a pad nearer than the method's pitch. Without either it is
+`EXTRA`, and its pad is `MISSING`.
+
 Limits: every die with a `connection` needs a pad list, else the check stops
-with exit code 2. Openings at the external pads of the interposer are counted
-and not compared. Two pads of one die at the same place are not told apart. A
-warning says that a pillar was moved by the export; whether it still stands on
-the metal of its pad is not checked. Needs the `klayout.db` Python module. Exit
+with exit code 2. The pads of a die without a `connection` are not compared, and
+anything drawn under it is `EXTRA`. Shapes are compared by their bounding box, so
+a square in place of a circle of the same width is not seen. Pins of one die at
+the same place count as one pad. A warning says that a pillar was moved by the
+export; whether it still stands on the metal of its pad is not checked. The
+check also reads the interposer's own layout, named in the `.chiplet`, to find
+its corner; a warning says when it is not there. Needs the `klayout.db` Python module. Exit
 codes: 0 clean, 1 findings, 2 usage/validation/tooling errors.

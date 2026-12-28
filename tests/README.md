@@ -114,8 +114,9 @@ expected. The in-image verify gate has the binary and runs everything.
   (`checks/drawn_pillars_vs_pads.py`). Draws an assembly with a turned flip-chip
   die on pillars and a face-up die on solder bumps, whose pad places are written
   down as numbers. Covers moved, missing, extra and incomplete pillars, each
-  layer's size, the limit from the grid, moves of the export, wrong records,
-  external pads and the input errors. `importorskip`s PyYAML and `klayout.db`.
+  layer's size, the limit from the grid, moves of the export, wrong records, a
+  missing interposer layout and the input errors. `importorskip`s PyYAML and
+  `klayout.db`.
 
 ## Migration equivalence gate
 

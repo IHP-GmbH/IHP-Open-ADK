@@ -9,6 +9,7 @@ interposer's, as real dies do. The places of the pads in the assembly are
 written down as numbers and not worked out with the check's own transform.
 """
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -79,6 +80,7 @@ class Case:
                              "y_um": float(place[1]), "diameter_um": 44.0}
                        for key, place in PLACES.items()}
         self.io_pads, self.pins = [], ["U1", "U2"]
+        self.names, self.no_method, self.alone = {}, [], True
 
     def also(self, name, place, shapes):
         self.drawn["-", name] = [place, shapes]
@@ -104,7 +106,8 @@ class Case:
     def write(self):
         alone = kdb.Layout()
         self._interposer(alone)
-        alone.write(str(self.folder / "interposer.gds"))
+        if self.alone:
+            alone.write(str(self.folder / "interposer.gds"))
         layout = kdb.Layout()
         top = self._interposer(layout)
         for ref, pads in PADS.items():
@@ -122,7 +125,8 @@ class Case:
             (self.folder / (ref + ".pins.json")).write_text(json.dumps({
                 "dbu_um": 0.001, "pins": [
                     {"name": n, "center_x_dbu": x * 1000, "center_y_dbu": y * 1000}
-                    for n, (x, y) in pads.items()]}))
+                    for pin, (x, y) in pads.items()
+                    for n in [pin, self.names.get((ref, pin))] if n]}))
         layout.write(str(self.folder / "complete.gds"))
         (self.folder / "methods.json").write_text(json.dumps(self.registry))
         (self.folder / "complete.pillars.json").write_text(json.dumps({
@@ -135,7 +139,8 @@ class Case:
                  "top_cell": "INTERPOSER", "io_pads": self.io_pads,
                  "position": {"x": 0.0, "y": 0.0, "z": 0.0}},
                 *({"id": ref, "type": "die", "layout": "die.gds",
-                   "anchor": "gds_origin", "connection": METHOD[ref],
+                   "anchor": "gds_origin",
+                   **({} if ref in self.no_method else {"connection": METHOD[ref]}),
                    "position": {"x": x, "y": y, "z": 0.0},
                    "rotation": {"z": 90.0 if ref == "U1" else 0.0},
                    "orientation": "flip_chip" if ref == "U1" else "face_up"}
@@ -249,6 +254,8 @@ def test_each_layer_of_a_pillar_is_compared(case, capsys, layer, name, size):
         "MOVED [U1 A]: the shape on layer %s is drawn at (950.010, 700.000) um. "
         "The die pad is at (950.000, 700.000) um, 0.010 um away. At most 0.0035 um "
         "in x and in y is allowed." % name])
+    shapes[layer] = (12, size)           # still one finding, and one pillar
+    assert words(case.check(capsys)[1]) == ["MOVED [U1 A]"]
     shapes[layer] = (0.003, size)
     assert case.check(capsys)[0] == 0
 
@@ -306,21 +313,75 @@ def test_the_record_against_the_drawing(case, capsys):
         "um, and no die pad has one drawn there."])
 
 
-def test_openings_at_external_pads_are_counted_and_not_compared(case, capsys):
+@pytest.mark.parametrize("place, where, line", [
+    ((300, 1500), "-", ", and no die has a pad there"),
+    ((810, 875), "U1", " under this die, and the die has no pad there")])
+def test_an_opening_alone_is_not_called_a_pillar(case, capsys, place, where, line):
+    # The first place is an external pad; nothing else looks at an opening there.
     case.io_pads = [{"id": "J1", "io_class": "wire_bond", "net": "A",
-                     "position": {"x": 300.0, "y": 1500.0},
-                     "size": {"x": 80.0, "y": 80.0}}]
-    case.also("external", (300, 1500), {OPENING: 35, PAD: 50})
-    assert case.check(capsys) == (0, [], (
-        "WARNING: 1 opening(s) at recorded external pads were not compared here; the "
-        "external pad check compares them.\n"))
-    case.also("external", (300, 1500), PILLAR)      # a pillar on it is not its opening
-    assert words(case.check(capsys)[1]) == ["EXTRA [-]"]
+                     "position": {"x": 300.0, "y": 1500.0}, "size": {"x": 80.0}}]
+    case.also("opening", place, {OPENING: 35, PAD: 50})
+    assert case.check(capsys) == (1, [
+        "EXTRA [%s]: a shape on layer %s is drawn at (%.3f, %.3f) um%s."
+        % (where, layer, *place, line) for layer in ("9/35", "41/35")], "")
+
+
+def test_a_pillar_under_a_die_without_a_method(case, capsys):
+    case.no_method = ["U2"]
+    case.drawn = {key: value for key, value in case.drawn.items() if key[0] == "U1"}
+    case.record = {key: value for key, value in case.record.items() if key[0] == "U1"}
+    assert case.check(capsys) == (0, [], "")
+    case.also("bump", (2200, 700), BUMP)
+    assert case.check(capsys)[:2] == (1, [
+        "EXTRA [U2]: a solder bump is drawn at (2200.000, 700.000) um under this die, "
+        "and the .chiplet names no attachment method for this die."])
+
+
+def test_two_names_on_one_pad(case, capsys):
+    case.names = {("U2", "C"): "C2"}
+    assert case.check(capsys) == (0, [], "")
+    case.record["U2", "C2"] = {**case.record["U2", "C"], "pin_name": "C2"}
+    assert case.check(capsys) == (0, [], "")
+    del case.drawn["U2", "C"]
+    assert case.check(capsys)[:2] == (1, [
+        "MISSING [U2 C, C2]: no solder bump is drawn at the die pad, (2100.000, "
+        "600.000) um."])
+
+
+def test_the_interposer_layout_is_not_there(case, capsys):
+    warning = ("WARNING: the interposer's corner is that of everything drawn beside "
+               "the dies, because its layout file %s is not there. If every pillar is "
+               "reported moved by the same distance, provide this file and run the "
+               "check again.\n" % (case.folder / "interposer.gds"))
+    case.alone = False
+    assert case.check(capsys) == (0, [], warning)
+
+
+def test_a_recorded_pin_goes_before_a_nearer_pad(case, capsys):
+    """A and B are drawn past each other: each goes to the pad the record names."""
+    a, b = PLACES["U1", "A"], PLACES["U1", "B"]
+    near_b = (b[0] + 20, b[1] + 3)
+    case.drawn["U1", "A"][0] = near_b
+    case.record["U1", "A"].update(x_um=near_b[0], y_um=near_b[1])
+    del case.drawn["U1", "B"], case.record["U1", "B"]
+    code, lines, _ = case.check(capsys)
+    assert (code, words(lines)) == (1, ["MOVED [U1 A]", "MISSING [U1 B]"])
+    assert "%.3f um away" % math.dist(a, near_b) in lines[0]
+
+
+def test_a_pillar_past_the_pitch_is_not_paired(case, capsys):
+    case.drawn["U1", "A"][0] = shifted(PLACES["U1", "A"], 0, 76)
+    assert words(case.check(capsys)[1]) == ["MISSING [U1 A]", "EXTRA [U1]"]
+
+
+def test_the_record_names_another_die(case, capsys):
+    case.record["U1", "A"]["device_ref"] = "U2"
+    code, lines, _ = case.check(capsys)
+    assert (code, words(lines)) == (1, ["OTHER_PIN [U1 A]"])
 
 
 def test_the_last_lines_of_a_failed_check(case, capsys):
     del case.drawn["U1", "A"]
-    case.pins = []
     case.write()
     at = case.folder
     assert dpp.main(["--chiplet", str(at / "unit.chiplet"), "--gds",
@@ -358,6 +419,13 @@ def without(case, *path):
     (lambda c: c.registry["fab_anchors"]["large"]["layers"].update(passiv="9-36"),
      "the methods registry {at}/methods.json gives the layer '9-36' for passiv of the "
      "method bump_60. Write it as LAYER/DATATYPE."),
+    (lambda c: c.registry["layer_registry"]["Ball"].update(gds_layer="ball"),
+     "the methods registry {at}/methods.json gives the layer 'ball/36' for Ball of the "
+     "method bump_60. Write it as LAYER/DATATYPE."),
+    (lambda c: (c.pins.append("U9"), (c.folder / "U9.pins.json").write_text(json.dumps(
+        {"dbu_um": 0.001, "pins": [{"name": "A", "center_x_dbu": 0,
+                                    "center_y_dbu": 0}]}))), "a pad list was given for U9, and the .chiplet has "
+     "no such die. It has: U1, U2."),
 ])
 def test_input_errors(case, capsys, change, message):
     change(case)
