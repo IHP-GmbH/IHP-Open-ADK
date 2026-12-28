@@ -65,7 +65,8 @@ Findings:
 - `AMBIGUOUS`: two recorded dies share one cell name and cannot be told apart.
 
 Limits: a die needs `anchor: gds_origin`, and a `die_array` is refused. The
-place in height (z) and the pillars are not compared. Components that are not
+place in height (z) is not compared; `drawn_pillars_vs_pads.py` compares the
+pillars. Components that are not
 dies are left out. Places are compared on the layout's grid, 1 nm: a die that
 faces up and is recorded off the 5 nm grid is drawn on it by the GDS export,
 and is reported as `MOVED` by those 1 or 2 nm; place it on the 5 nm grid on the
@@ -75,5 +76,59 @@ the interposer's lower or left edge is taken for part of the interposer. A
 flip-chip die drawn at a turn that is neither a quarter turn nor a quarter
 turn from the recorded one is reported as `OTHER_LAYOUT`. Needs the `klayout.db` Python
 module. A pair of small dies takes under a second; four dies with
-wide redistribution layers took 22 s and 0.5 GB. Exit codes: 0 clean, 1
+wide redistribution layers took 30 s and 0.9 GB. Exit codes: 0 clean, 1
 findings, 2 usage/validation/tooling errors.
+
+## drawn_pillars_vs_pads.py
+
+Compares the Cu pillars and solder bumps drawn in a finished assembly GDS with
+the die pads, as the `.chiplet` places them, and with the pillar record written
+beside the GDS. `pads_vs_pillars.py` compares the pads with that record only,
+so it does not see a pillar that is drawn elsewhere, or drawn without a record.
+
+```bash
+python checks/drawn_pillars_vs_pads.py \
+    --chiplet demo.chiplet \
+    --gds layout/demo_complete.gds \
+    --pillars layout/demo_complete.pillars.json \
+    --methods interconnect_methods.json --grid-um 0.005 \
+    --pins U1=chiplets/die_a.pins.json --gds-pads U2
+```
+
+The methods registry says which layers one pillar consists of and how large it
+is on each: the bodies (`layers_3d`), and the opening, the pad and the marker
+of its `fab_anchor`. Each layer is compared by the centre and the size of its
+drawn shape. Shapes inside the cells of the recorded dies are left out, since a
+die draws its own side of the joint on the same layers.
+
+The largest difference allowed, in x and in y, is half a step of `--grid-um`
+plus one step of the layout's grid: 3.5 nm for 5 nm and 1 nm. Give the
+manufacturing grid of the interposer technology there; without it the grid of
+the GDS counts. A pillar that the export moved to keep the smallest distance is
+a warning with its shift when the record states that shift and the drawing
+agrees with it.
+
+Findings:
+
+- `MOVED`: a pillar, or one of its layers, is drawn away from its die pad.
+- `MISSING`: nothing is drawn at a die pad.
+- `EXTRA`: a pillar where no die has a pad, or a layer the method does not have.
+- `INCOMPLETE`: one layer of the method is missing.
+- `SIZE`: a layer has another size than the method asks for.
+- `OTHER_PIN`: the record names another pin at that place.
+- `RECORD`: a drawn pillar is not in the record, or a recorded one is not drawn,
+  or the methods differ.
+
+A pillar away from every pad is reported as `MOVED` for the pad the record names
+there, or else for a pad nearer than the method's pitch. Without either it is
+`EXTRA`, and its pad is `MISSING`.
+
+Limits: every die with a `connection` needs a pad list, else the check stops
+with exit code 2. The pads of a die without a `connection` are not compared, and
+anything drawn under it is `EXTRA`. Shapes are compared by their bounding box, so
+a square in place of a circle of the same width is not seen. Pins of one die at
+the same place count as one pad. A warning says that a pillar was moved by the
+export; whether it still stands on the metal of its pad is not checked. The
+check also reads the interposer's own layout, named in the `.chiplet`, to find
+its corner; a warning says when it is not there. Needs the `klayout.db` Python module. Exit
+codes: 0 clean, 1 findings, 2 usage/validation/tooling errors.

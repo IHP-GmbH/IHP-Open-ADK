@@ -7,12 +7,30 @@ other, and move when one of the files changes.
 
 ## 0.4.0
 
-The four `config/*.json` do not change and stay at 0.3.0.
+Three assembly rules see more than they did: a layout with dies that share an
+edge, with openings that touch, or with small openings nearer than the pitch,
+passed before and is a finding now. All four `config/*.json` move to 0.3.1, for
+the words of two descriptions; no rule value changes.
 
+- `ASM.b` reports two dies that share an edge, turned dies too. It used to read
+  them as one outline and found nothing; dies that meet at a corner were found.
+- `IXN.b` (also per method and `.unclaimed`) reports openings that touch or
+  overlap. They reach the deck as one polygon, and it found nothing. A single
+  opening that is longer than it is wide, has an inward corner, or is twice as
+  wide as `IXN_pad_size` is reported too, since a method has one opening size.
+- `IXN.e` (also per method and `.unclaimed`) measures the pitch between the
+  centres of the drawn openings. It used to test the gap against `IXN_pitch`
+  less `IXN_pad_size`, so openings smaller than `IXN_pad_size` passed below the
+  pitch, and larger ones failed at a legal pitch. An opening across a die's edge
+  is measured at the centre of its whole outline.
 - Added `checks/dies_vs_placement.py`, which compares the dies drawn in a
   finished assembly GDS with the places its `.chiplet` records. A die that is
   moved, turned, mirrored in another way, missing, drawn without a record or
   drawn with other shapes is a finding (exit 1). See `checks/README.md`.
+- Added `checks/drawn_pillars_vs_pads.py`, which compares the pillars and solder
+  bumps drawn in a finished assembly GDS with the die pads and with the pillar
+  record. One that is moved, missing, incomplete, of another size, drawn without
+  a pad or recorded otherwise is a finding (exit 1).
 - `checks/assembly_admission.py --profile strict` needs strict admission API
   revision 5 (`chiplet-format-io` 1.43.0) and no longer accepts revision 4. The
   revision 5 reader reads die contract 1.3, where a supply domain may state its
