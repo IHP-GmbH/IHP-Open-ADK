@@ -2045,15 +2045,17 @@ def _skip_without_openroad_image(request):
 ACCEPT_TCL = """\
 read_3dbx %s
 puts "READ_3DBX_OK"
+%s
 check_3dblox
 puts "CHECK_3DBLOX_OK"
 exit
 """
 
 
-def _run_openroad(workdir: Path, dbx_name: str, ok: bool = True) -> str:
+def _run_openroad(workdir: Path, dbx_name: str, ok: bool = True,
+                  before_check=()) -> str:
     tcl = workdir / "accept.tcl"
-    tcl.write_text(ACCEPT_TCL % dbx_name)
+    tcl.write_text(ACCEPT_TCL % (dbx_name, "\n".join(before_check)))
     # The image runs as an unprivileged user; pytest tmp dirs are 0700, so
     # run with the host uid to keep the mounted workdir readable. The caps
     # keep a runaway run from taking a shared host.
@@ -2128,11 +2130,11 @@ def test_live_linter_sees_geometry(tmp_path):
     assert "ODB-0273" in output, output
 
 
-def _export_with_bumps(assembly, tmp_path, die_pins, die_boxes=None):
+def _export_with_bumps(assembly, tmp_path, die_pins, die_boxes=None, **kwargs):
     try:
         return chiplet2dbx.export_3dblox(
             assembly, tmp_path, die_pins=die_pins,
-            die_boxes=die_boxes or centred(assembly))
+            die_boxes=die_boxes or centred(assembly), **kwargs)
     except ExportError as exc:
         if "bump LEF generator" in str(exc):
             pytest.skip("interconnect_pdk sibling checkout not available")

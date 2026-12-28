@@ -39,6 +39,17 @@ The four `config/*.json` do not change and stay at 0.3.0.
   same connection method. The bump LEFs of those technologies used to define
   one macro name, and OpenROAD stopped with ODB-0532 on reading the export.
   Every other export is unchanged.
+- `chiplet2dbx.py --pillars PILLARS_JSON` gives the interposer its bumps, from
+  the assembly's pillar manifest, each on the net the design gives its pad.
+  OpenROAD compared the dies' bumps with nothing before, so two swapped dies or
+  a die off its place passed `check_3dblox`. The export adds a system top
+  `<name>.v` and `<name>.check.tcl`, which runs the check with an alignment
+  rule of 1 um per connection method, set up here for the bumps; without that
+  rule OpenROAD compares nets only where a pad and a pillar have the same
+  position. `--netlist CHIPLET` takes the nets of the design for an assembly
+  that has none. Without these options the export is unchanged.
+- The reader of the pillar manifest moved to `openroad/pillar_manifest.py`;
+  `checks/pads_vs_pillars.py` uses it and keeps its function and its messages.
 - BREAKING: `chiplet2dbx.py` refuses a `gds_origin` die exported without
   `--views` unless `--contract REF=DIR` gives its die contract (in the API,
   `die_boxes=`). A command line or caller that exported such a die before
