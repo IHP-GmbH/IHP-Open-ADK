@@ -1,6 +1,6 @@
 {
     "description": "ADK assembly-DRC rule parameters. Consumed by the KLayout deck (klayout/drc/adk_assembly.drc) and the KiCad DRU generator (kicad/dru/generate_assembly_dru.py). Interposer adapters MAY override individual values via Ruby (drc_rules['ASM_b'] = X); an override is that technology's own rule. v0.3.0 sets ASM_b to 200 um and adds ASM_g, die edge to interposer wire-bond pad, checked only when the interposer adapter declares wire-bond pads.",
-    "version": "0.4.0",
+    "version": "0.3.1",
     "rules": {
         "ASM_b": 200.00,
         "ASM_e": 10000.00,

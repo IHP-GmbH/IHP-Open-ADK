@@ -73,7 +73,8 @@ expected. The in-image verify gate has the binary and runs everything.
 - `test_interconnect_axis.py`: the optional second adapter axis. Without
   `--interconnect-adapter` no IXN rule runs; with one, bump-to-bump IXN.b/IXN.e
   run over the attachment pads. The pitch is held at its limit for small, large,
-  round and diagonal openings, in each of the three places IXN.e runs. Method modularity: the same 20 um-spacing
+  round and diagonal openings, in each of the three places IXN.e runs, and so are
+  openings that touch or overlap for IXN.b. Method modularity: the same 20 um-spacing
   geometry fails under `ihp_cupillar` and passes under `vendorx_microbump`.
   Per-method mode (`--interconnect-methods`) scopes each method's numbers to its
   dies' pads, applies a conservative cross-method spacing (IXN.x), and falls

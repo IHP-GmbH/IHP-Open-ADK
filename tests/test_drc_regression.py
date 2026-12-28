@@ -110,6 +110,25 @@ def test_asm_b_from_overlap_to_the_limit(test_adapter, tmp_path, second, expecte
     assert _violations(gds, test_adapter, tmp_path / "run", legacy=legacy) == expected
 
 
+@pytest.mark.parametrize("one, other", [
+    # Two dies side by side, turned together. Rounding to 1 nm leaves a fraction
+    # of 1 nm between the first two; the second two share their edge exactly.
+    ([(963467, 863179), (863243, 1036772), (1036533, 1136821), (1136757, 963228)],
+     [(1173878, 898933), (1098421, 1029628), (1250459, 1117407), (1325916, 986712)]),
+    ([(0, 0), (141421, 141421), (0, 282843), (-141421, 141421)],
+     [(141421, 141421), (282843, 282843), (141422, 424264), (0, 282843)]),
+], ids=["30-degrees", "45-degrees"])
+def test_turned_dies_that_touch_are_asm_b(test_adapter, tmp_path, one, other):
+    gds = tmp_path / "turned.gds"
+    _emit(gds, boundary_boxes=[(0, 0, 1, 1), (2, 2, 3, 3)], pad_boxes=[])
+    sidecar = gds.with_suffix(".boundaries.json")
+    manifest = json.loads(sidecar.read_text())
+    for record, outline in zip(manifest["boundaries"], (one, other)):
+        record["polygon_dbu"] = [list(point) for point in outline]
+    sidecar.write_text(json.dumps(manifest))
+    assert _violations(gds, test_adapter, tmp_path / "run") == {"ASM.b"}
+
+
 def test_assembly_too_small_triggers_asm_e(fixture_layouts, test_adapter, tmp_path):
     violations = _violations(
         fixture_layouts["assembly_too_small"], test_adapter, tmp_path
