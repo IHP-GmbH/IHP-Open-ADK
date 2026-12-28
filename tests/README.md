@@ -95,6 +95,11 @@ expected. The in-image verify gate has the binary and runs everything.
   black-box chiplet layer registry (`pad_drawing` / `pad_text` / `outline`),
   against the registry schema.
 
+- `test_carrier_bumps.py`: the interposer's side of the OpenROAD 3Dblox export
+  (`openroad/chiplet2dbx.py --pillars`): its bump map, the system top, the check
+  script and the refusals. In the pinned OpenROAD image, a correct pair of dies
+  is clean and a swapped pair, a moved die and two exchanged nets are reported.
+
 - `test_pads_vs_pillars.py`: the manifest-level pad-to-pillar alignment check
   (`checks/pads_vs_pillars.py`). Synthesizes `.chiplet` assemblies, pillar
   manifests, pin lists, and a die GDS on the `chiplet_pads.json` layers; pins
