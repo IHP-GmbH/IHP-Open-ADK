@@ -54,25 +54,32 @@ ixn_pitch_check = lambda do |openings, pitch|
 end
 
 # Openings that touch or overlap have no space between them, but reach this deck
-# as one merged polygon. A single opening is as wide as it is high, and as wide
-# along one diagonal as along the other; two that touch differ in one of the two.
-# A group as even as a single one, four in a square say, is at least two
-# openings wide. An opening longer than it is wide is reported too: a method has
-# one opening size.
+# as one merged polygon. A single opening has no corner that points inwards, is
+# as wide as it is high, and as wide along one diagonal as along the other. The
+# outline of openings that overlap has such a corner, or differs in one of the
+# two. Four squares that touch in a square do neither, but are two openings wide.
+# An opening longer than it is wide is reported too: a method has one opening
+# size. Not found: squares that overlap evenly in a square, which draw the same
+# polygon as one larger opening.
+# The corner limit, in degrees, is above the bends that the grid gives a circle.
+# The width limit is a part of the width; a circle drawn with 24 corners or more
+# stays below it.
+ixn_inward_corner = 5.0
+ixn_width_tol = 0.01
 ixn_touching = lambda do |openings, size|
-  tol = ixn_circle_tol / dbu
   extent = lambda { |values| values.max - values.min }
   touching = polygon_layer
   openings.merged.data.each do |polygon|
     points = polygon.each_point_hull.to_a
     width, height = extent.call(points.map(&:x)), extent.call(points.map(&:y))
+    tol = ixn_width_tol * width
     rising  = extent.call(points.map { |p| p.x + p.y }) / Math.sqrt(2)
     falling = extent.call(points.map { |p| p.x - p.y }) / Math.sqrt(2)
     touching.insert(polygon) if (width - height).abs > tol ||
                                 (rising - falling).abs > tol ||
                                 width >= 2 * size / dbu - tol
   end
-  touching
+  touching | openings.interacting(openings.corners(ixn_inward_corner .. 180.0))
 end
 
 ixn_per_method = (defined?(ixn_methods) && !ixn_methods.nil?) ? ixn_methods : nil

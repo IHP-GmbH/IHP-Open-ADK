@@ -40,8 +40,9 @@ manifest migration; see `config/layers.json` (marked LEGACY).
   appended to the eval chain only when an interconnect adapter and/or a
   per-method file is loaded. Assembly-global mode (adapter only) emits `IXN.b`
   and `IXN.e` over the whole attachment region (`IXN.b` also reports openings
-  that touch or overlap, and any opening longer than it is wide; `IXN.e` measures
-  from the centre of one opening to the centre of the next); per-method mode (an
+  that touch or overlap, and with them any opening longer than it is wide, with
+  an inward corner, or twice as wide as the method's; `IXN.e` measures from
+  the centre of one opening to the centre of the next); per-method mode (an
   `ixn_methods` file) scopes each method to the pads under its dies' boundaries,
   emitting `IXN.b.<method>` / `IXN.e.<method>`, a cross-method spacing check
   `IXN.x.<m1>.<m2>`, and, for pads outside every method region,
