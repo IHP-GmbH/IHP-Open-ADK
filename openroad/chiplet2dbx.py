@@ -88,9 +88,9 @@ Importable entry points:
     load_views(record, contract_dir, corner=None) -> dict
     load_die_box(contract_dir, die, layout, pins_path=None) -> bbox_um
     render_3dbv(assembly, *, die_pins=None, die_views=None,
-                base_dir=None, die_boxes=None, pillars=None) -> str
+                base_dir=None, die_boxes=None) -> str
     render_3dbx(assembly, dbv_filename, *, die_pins=None, die_views=None,
-                top_verilog=None, die_boxes=None, pillars=None) -> str
+                top_verilog=None, die_boxes=None) -> str
     render_tech_lef(precision, route_layer=None) -> str
     export_3dblox(assembly, out_dir, name=None, die_pins=None,
                   die_views=None, corner=None, top_verilog=None,
@@ -838,21 +838,15 @@ def _die_bump_rows(die: Dict[str, Any], pins: List[Dict[str, Any]],
     """
     x0, y0, x1, _ = box
     rows = []
-    used_names = set()
     outside = []
     method = str(die.get("connection"))
-    for pin in pins:
+    names = carrier_bumps.distinct([_sanitize(pin["name"]) for pin in pins])
+    for name, pin in zip(names, pins):
         x = x1 - pin["x_um"] if flipped else pin["x_um"] - x0
         y = pin["y_um"] - y0
         if not (0.0 <= x <= width and 0.0 <= y <= height):
             outside.append("%s at (%s, %s)" % (pin["name"], _fnum(x), _fnum(y)))
             continue
-        base = name = _sanitize(pin["name"])
-        count = 1
-        while name in used_names:
-            count += 1
-            name = "%s_%d" % (base, count)
-        used_names.add(name)
         net = pin_nets.get(pin["name"], "-")
         rows.append({
             "name": name,
@@ -1034,6 +1028,8 @@ def _name_bump_macros(defs: Dict[str, Dict[str, Any]]) -> None:
             if len(technologies[method]) > 1:
                 cell = _sanitize("%s__%s" % (cell, technology))
             bump["macros"][method] = (lef, cell)
+        for row in bump["rows"]:
+            row["cell"] = bump["macros"][row["method"]][1]
 
 
 def _check_views_die(die: Dict[str, Any], views: Dict[str, Any],
@@ -1310,10 +1306,12 @@ def _build_model(assembly: Dict[str, Any],
         })
 
     if pillars is not None:
+        if die_views:
+            raise ExportError("--pillars works with --pins only; it cannot be "
+                              "combined with --views or --top-verilog")
         rows = carrier_bumps.carrier_rows(
-            pillars, instances[0]["loc"], die_pins,
-            [str(d["id"]) for d in dies],
-            lambda ref: _die_pin_nets(assembly, ref))
+            assembly, pillars, instances, die_pins,
+            {str(d["id"]): _die_pin_nets(assembly, str(d["id"])) for d in dies})
         defs[interposer_def]["bump"] = {
             "methods": sorted({row["method"] for row in rows}), "rows": rows}
         defs[interposer_def]["bmap"] = "%s.bmap" % interposer_def
@@ -1396,14 +1394,17 @@ def render_3dbv(assembly: Dict[str, Any], *,
                 die_pins: Optional[Dict[str, List[Dict[str, Any]]]] = None,
                 die_views: Optional[Dict[str, Dict[str, Any]]] = None,
                 base_dir=None,
-                die_boxes: Optional[Dict[str, Sequence[float]]] = None,
-                pillars: Optional[List[Dict[str, Any]]] = None) -> str:
+                die_boxes: Optional[Dict[str, Sequence[float]]] = None) -> str:
     """Render the ChipletDef (.3dbv) view of a finalized assembly dict.
 
     ``die_views`` maps die refs to :func:`load_views` results; their files are
     named relative to ``base_dir``, the directory the .3dbv is written to.
     """
-    model = _build_model(assembly, die_pins, die_views, die_boxes, pillars)
+    return _render_3dbv(
+        _build_model(assembly, die_pins, die_views, die_boxes), base_dir)
+
+
+def _render_3dbv(model: Dict[str, Any], base_dir=None) -> str:
     lines: List[str] = [
         "# Derived from %s.chiplet by chiplet2dbx (ADK); regenerate, do not edit."
         % model["name"],
@@ -1445,11 +1446,14 @@ def render_3dbv(assembly: Dict[str, Any], *,
 def render_bmap(assembly: Dict[str, Any], def_name: str, *,
                 die_pins: Optional[Dict[str, List[Dict[str, Any]]]] = None,
                 die_views: Optional[Dict[str, Dict[str, Any]]] = None,
-                die_boxes: Optional[Dict[str, Sequence[float]]] = None,
-                pillars: Optional[List[Dict[str, Any]]] = None
+                die_boxes: Optional[Dict[str, Sequence[float]]] = None
                 ) -> str:
     """Render the bump map of one bump-aware or record ChipletDef."""
-    model = _build_model(assembly, die_pins, die_views, die_boxes, pillars)
+    return _render_bmap(
+        _build_model(assembly, die_pins, die_views, die_boxes), def_name)
+
+
+def _render_bmap(model: Dict[str, Any], def_name: str) -> str:
     entry = model["defs"].get(def_name)
     if entry is not None and entry.get("views"):
         views = entry["views"]
@@ -1460,11 +1464,7 @@ def render_bmap(assembly: Dict[str, Any], def_name: str, *,
             "# bumpInstName bumpCellType x y portName netName  (x/y = pad "
             "center, DEF frame um)",
         ]
-        for row in views["rows"]:
-            lines.append("%s %s %s %s %s %s" % (
-                row["name"], row["cell"], _fnum(row["x"]), _fnum(row["y"]),
-                row["port"], row["net"]))
-        return "\n".join(lines) + "\n"
+        return "\n".join(lines + _bmap_rows(views["rows"])) + "\n"
     if entry is None or not entry.get("bump"):
         raise ExportError("def %r has no bump map" % def_name)
     bump = entry["bump"]
@@ -1474,12 +1474,13 @@ def render_bmap(assembly: Dict[str, Any], def_name: str, *,
         "# bumpInstName bumpCellType x y portName netName  (x/y = bump "
         "center, def-local um)",
     ]
-    for row in bump["rows"]:
-        lines.append("%s %s %s %s %s %s" % (
-            row["name"], bump["macros"][row["method"]][1],
-            _fnum(row["x"]), _fnum(row["y"]),
-            row["port"], row["net"]))
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines + _bmap_rows(bump["rows"])) + "\n"
+
+
+def _bmap_rows(rows: List[Dict[str, Any]]) -> List[str]:
+    return ["%s %s %s %s %s %s" % (
+        row["name"], row["cell"], _fnum(row["x"]), _fnum(row["y"]),
+        row["port"], row["net"]) for row in rows]
 
 
 def render_tech_lef(precision: int, route_layer: Optional[str] = None) -> str:
@@ -1516,14 +1517,19 @@ def render_3dbx(assembly: Dict[str, Any], dbv_filename: str, *,
                 die_pins: Optional[Dict[str, List[Dict[str, Any]]]] = None,
                 die_views: Optional[Dict[str, Dict[str, Any]]] = None,
                 top_verilog: Optional[str] = None,
-                die_boxes: Optional[Dict[str, Sequence[float]]] = None,
-                pillars: Optional[List[Dict[str, Any]]] = None) -> str:
+                die_boxes: Optional[Dict[str, Sequence[float]]] = None) -> str:
     """Render the assembly (.3dbx) view; includes ``dbv_filename``.
 
     ``top_verilog`` is written as the Design's verilog_file as given; the
     export checks the file against the records before naming it.
     """
-    model = _build_model(assembly, die_pins, die_views, die_boxes, pillars)
+    return _render_3dbx(
+        _build_model(assembly, die_pins, die_views, die_boxes), dbv_filename,
+        top_verilog)
+
+
+def _render_3dbx(model: Dict[str, Any], dbv_filename: str,
+                 top_verilog: Optional[str]) -> str:
     lines: List[str] = [
         "# Derived from %s.chiplet by chiplet2dbx (ADK); regenerate, do not edit."
         % model["name"],
@@ -1677,21 +1683,15 @@ def _parse_pins(die_pins) -> Dict[str, List[Dict[str, Any]]]:
 def _parse_pillars(pillars) -> Optional[List[Dict[str, Any]]]:
     if pillars is None or isinstance(pillars, list):
         return pillars
-    return pillar_manifest.load_pillar_manifest(pillars)["pillars"]
+    entries = pillar_manifest.load_pillar_manifest(pillars)["pillars"]
+    if not entries:
+        raise ExportError("the pillar manifest %s has no pillars" % pillars)
+    return entries
 
 
 def _write_3dblox(assembly, out_dir, name, parsed_pins, loaded_views,
                   top_verilog, die_boxes=None, pillars=None
                   ) -> Tuple[Path, Path, List[Path]]:
-    if pillars is not None:
-        if loaded_views or top_verilog is not None:
-            raise ExportError(
-                "--pillars works with --pins only; it cannot be combined with "
-                "--views or --top-verilog")
-        if not (assembly.get("netlist") or {}).get("nets"):
-            raise ExportError(
-                "the assembly has no netlist, so no bump would be on a net; "
-                "give the design it was made from with --netlist")
     model = _build_model(assembly, parsed_pins, loaded_views, die_boxes,
                          pillars)
     out_dir = Path(out_dir)
@@ -1708,15 +1708,8 @@ def _write_3dblox(assembly, out_dir, name, parsed_pins, loaded_views,
     out_dir.mkdir(parents=True, exist_ok=True)
     dbv_path = out_dir / ("%s.3dbv" % base)
     dbx_path = out_dir / ("%s.3dbx" % base)
-    dbv_path.write_text(render_3dbv(assembly, die_pins=parsed_pins,
-                                    die_views=loaded_views, base_dir=out_dir,
-                                    die_boxes=die_boxes, pillars=pillars),
-                        encoding="utf-8")
-    dbx_path.write_text(render_3dbx(assembly, dbv_path.name,
-                                    die_pins=parsed_pins,
-                                    die_views=loaded_views,
-                                    top_verilog=top_name,
-                                    die_boxes=die_boxes, pillars=pillars),
+    dbv_path.write_text(_render_3dbv(model, out_dir), encoding="utf-8")
+    dbx_path.write_text(_render_3dbx(model, dbv_path.name, top_name),
                         encoding="utf-8")
     extra_paths = []
 
@@ -1725,15 +1718,10 @@ def _write_3dblox(assembly, out_dir, name, parsed_pins, loaded_views,
     for def_name in sorted(n for n, d in model["defs"].items()
                            if d.get("bmap")):
         bmap_path = out_dir / model["defs"][def_name]["bmap"]
-        bmap_path.write_text(
-            render_bmap(assembly, def_name, die_pins=parsed_pins,
-                        die_views=loaded_views, die_boxes=die_boxes,
-                        pillars=pillars),
-            encoding="utf-8")
+        bmap_path.write_text(_render_bmap(model, def_name), encoding="utf-8")
         extra_paths.append(bmap_path)
     if top_text is not None:
-        tcl = carrier_bumps.render_check_tcl(
-            model, dbx_path.name, model["instances"][0]["reference"])
+        tcl = carrier_bumps.render_check_tcl(model, dbx_path.name)
         for path, text in ((out_dir / top_name, top_text),
                            (out_dir / ("%s.check.tcl" % base), tcl)):
             path.write_text(text, encoding="utf-8")
@@ -1887,7 +1875,7 @@ def main(argv=None) -> int:
             return 0
         if args.netlist:
             assembly = carrier_bumps.with_netlist(
-                assembly, load_chiplet(args.netlist))
+                assembly, load_chiplet(args.netlist), args.netlist)
         die_pins = _parse_pins(pin_paths)
         loaded_views = _load_die_views(views_args, args.corner,
                                        args.top_verilog)

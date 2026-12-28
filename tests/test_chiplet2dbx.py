@@ -2043,9 +2043,8 @@ def _skip_without_openroad_image(request):
         pytest.skip("docker or the pinned %s image is not available" % DOCKER_IMAGE)
 
 ACCEPT_TCL = """\
-read_3dbx %s
-puts "READ_3DBX_OK"
 %s
+puts "READ_3DBX_OK"
 check_3dblox
 puts "CHECK_3DBLOX_OK"
 exit
@@ -2053,9 +2052,9 @@ exit
 
 
 def _run_openroad(workdir: Path, dbx_name: str, ok: bool = True,
-                  before_check=()) -> str:
+                  read: str = "read_3dbx %s") -> str:
     tcl = workdir / "accept.tcl"
-    tcl.write_text(ACCEPT_TCL % (dbx_name, "\n".join(before_check)))
+    tcl.write_text(ACCEPT_TCL % (read % dbx_name))
     # The image runs as an unprivileged user; pytest tmp dirs are 0700, so
     # run with the host uid to keep the mounted workdir readable. The caps
     # keep a runaway run from taking a shared host.

@@ -46,8 +46,11 @@ The four `config/*.json` do not change and stay at 0.3.0.
   `<name>.v` and `<name>.check.tcl`, which runs the check with an alignment
   rule of 1 um per connection method, set up here for the bumps; without that
   rule OpenROAD compares nets only where a pad and a pillar have the same
-  position. `--netlist CHIPLET` takes the nets of the design for an assembly
-  that has none. Without these options the export is unchanged.
+  position, and the script prints at how many. `--netlist CHIPLET` takes the
+  nets of the design for an assembly that has none. A flipped die without
+  pillars, without a pin list, or with names that do not agree is refused.
+  Without these options the export is unchanged, but for a pin list with the
+  names `a`, `a`, `a_2`: its bump map named two bumps `a_2`, and no longer does.
 - The reader of the pillar manifest moved to `openroad/pillar_manifest.py`;
   `checks/pads_vs_pillars.py` uses it and keeps its function and its messages.
 - BREAKING: `chiplet2dbx.py` refuses a `gds_origin` die exported without

@@ -14,8 +14,8 @@ from typing import Any, Dict
 #: Manifest identity: readers pin the schema string and an EXACT set of
 #: versions, mirroring the boundary-manifest policy (docs/pillar_manifest.md,
 #: version policy). 1.1.0 only ADDS the optional "methods" block (the
-#: per-method attachment rules the pillars were checked against), which this
-#: check does not read, so both versions are accepted rather than forcing a
+#: per-method attachment rules the pillars were checked against), which no
+#: caller here reads, so both versions are accepted rather than forcing a
 #: lockstep upgrade on every consumer of a sidecar it does not use.
 PILLAR_MANIFEST_SCHEMA = "adk-pillar-manifest"
 SUPPORTED_PILLAR_MANIFEST_VERSIONS = ("1.0.0", "1.1.0")

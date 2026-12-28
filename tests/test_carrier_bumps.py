@@ -22,7 +22,8 @@ import chiplet2dbx  # noqa: E402
 import pillar_manifest  # noqa: E402
 from carrier_bumps import ExportError, identifiers, with_netlist  # noqa: E402
 from test_chiplet2dbx import (  # noqa: E402,F401  (the fixture is autouse)
-    _assert_clean, _export_with_bumps, _run_openroad, _skip_without_openroad_image,
+    _StubGenerator, _assert_clean, _export_with_bumps, _run_openroad,
+    _skip_without_openroad_image,
     centred, export_views_fixture, needs_openroad_image, two_technology_bump_assembly)
 
 PINS = {
@@ -62,12 +63,6 @@ def swapped(assembly):
 
 def moved(assembly):
     assembly["components"][1]["position"]["x"] += 100.0
-
-
-class _StubGenerator:
-    @staticmethod
-    def render_bump_lef(method_id, layer_name, *, macro_name):
-        return "MACRO %s\n" % macro_name
 
 
 def export(tmp_path, monkeypatch, assembly=None, pillars=None, **kwargs):
@@ -140,7 +135,9 @@ def test_repeated_pad_name_gets_a_port_per_bump(tmp_path, monkeypatch):
     assembly, pins = pair(), copy.deepcopy(PINS)
     pins["D1"][1]["name"] = "d[0]"
     assembly["netlist"]["nets"][1]["connections"].pop(0)
-    export(tmp_path, monkeypatch, assembly, die_pins=pins)
+    pillars = pillars_of(assembly)
+    pillars[1]["pin_name"] = "d[0]"
+    export(tmp_path, monkeypatch, assembly, pillars, die_pins=pins)
     bmap, = tmp_path.glob("DIE_A__*.bmap")
     assert [row[4:] for row in bump_rows(bmap)] == [
         ["d_0_", "bus[0]"], ["d_0__2", "bus[0]"], ["VDD", "VDD"]]
@@ -152,8 +149,28 @@ def test_check_script_has_one_rule_per_pair_of_bump_macros(tmp_path, monkeypatch
              if not line.startswith("#")]
     rule = ("add_3dblox_alignment_marker_rule -master_a BUMP_CUPILLAR_OPT1__%s "
             "-master_b BUMP_CUPILLAR_OPT1__techa -tolerance 1.0")
-    assert lines == ["read_3dbx {a.3dbx}", rule % "techb", rule % "techc",
-                     "check_3dblox"]
+    assert lines == [
+        "read_3dbx {a.3dbx}", rule % "techb", rule % "techc", "check_3dblox",
+        'puts "Nets compared at 6 of 6 die bumps: those with an interposer bump '
+        'on the same point."']
+
+
+@pytest.mark.parametrize("turn, place", [
+    (0, lambda x, y: (-x, y)), (90, lambda x, y: (-y, -x)),
+    (180, lambda x, y: (x, -y)), (270, lambda x, y: (y, x))])
+def test_script_says_where_nets_are_compared(tmp_path, monkeypatch, turn, place):
+    """In every turn a pad meets its pillar; one 0.4 um off, within the rule's
+    tolerance, does not, and the target compares no net there."""
+    assembly = pair()
+    d1 = assembly["components"][1]
+    d1["rotation"]["z"] = float(turn)
+    pillars = pillars_of(assembly)
+    for pillar, pin in zip(pillars, PINS["D1"]):
+        dx, dy = place(pin["x_um"], pin["y_um"])
+        pillar.update(x_um=d1["position"]["x"] + dx, y_um=d1["position"]["y"] + dy)
+    pillars[0]["x_um"] += 0.4
+    export(tmp_path, monkeypatch, assembly, pillars=pillars)
+    assert "Nets compared at 5 of 6 die bumps" in (tmp_path / "a.check.tcl").read_text()
 
 
 def test_identifiers_are_valid_and_different():
@@ -161,71 +178,137 @@ def test_identifiers_are_valid_and_different():
         "a_0_", "a_0__2", "_1v2", "_wire", "a_0__2_2", "a_0"]
 
 
-def _without_netlist(assembly):
+def without_netlist(assembly, pillars):
     del assembly["netlist"]
 
 
-def _odd_id(assembly):
+def odd_id(assembly, pillars):
     assembly["components"][0]["id"] = "carrier-1"
 
 
-@pytest.mark.parametrize("edit, kwargs, message", [
-    (_without_netlist, {}, "no netlist"),
-    (_odd_id, {}, "'carrier-1' cannot be used"),
-    (None, {"die_pins": {"D1": PINS["D1"]}}, "no pin list for D2, .* --pins D2=PINS_JSON"),
-    (None, {"pillars": [dict(device_ref="U9", pin_name="A", x_um=1.0, y_um=1.0,
-                             method="cupillar_opt1")]}, "pillars of U9"),
-    (None, {"pillars": []}, "has no pillars"),
+def no_pillars(assembly, pillars):
+    pillars.clear()
+
+
+def another_die(assembly, pillars):
+    pillars[0]["device_ref"] = "U9"
+
+
+def die_without_pillars(assembly, pillars):
+    del pillars[3:]
+
+
+def another_method(assembly, pillars):
+    pillars[0]["method"] = "cupillar_opt2"
+
+
+def netlist_of_other_pads(assembly, pillars):
+    assembly["netlist"]["nets"][2]["connections"][0]["pin"] = "VDDX"
+
+
+def pillar_of_no_pad(assembly, pillars):
+    pillars[2]["pin_name"] = ""
+
+
+@pytest.mark.parametrize("edit, message", [
+    (without_netlist, "no netlist"),
+    (odd_id, "'carrier-1' cannot be used"),
+    (no_pillars, "list of pillars is empty"),
+    (another_die, "pillars of U9"),
+    (die_without_pillars, "has no pillars of D2"),
+    (another_method, "D1 is mounted with cupillar_opt1, .* cupillar_opt1, cupillar_opt2"),
+    (netlist_of_other_pads, r"netlist names 1 pad\(s\) of D1 .*: 'VDDX'"),
+    (pillar_of_no_pad, r"pillar manifest names 1 pad\(s\) of D1 .*: ''"),
 ])
-def test_refusals_write_nothing(tmp_path, monkeypatch, edit, kwargs, message):
+def test_refusals_write_nothing(tmp_path, monkeypatch, edit, message):
     assembly = pair()
-    if edit:
-        edit(assembly)
+    pillars = pillars_of(assembly)
+    edit(assembly, pillars)
     out = tmp_path / "out"
     with pytest.raises(ExportError, match=message):
-        export(out, monkeypatch, assembly, **kwargs)
+        export(out, monkeypatch, assembly, pillars)
     assert not out.exists()
+
+
+@pytest.mark.parametrize("pins", [{"D1": PINS["D1"]}, {}])
+def test_a_die_with_pillars_needs_its_pin_list(tmp_path, monkeypatch, pins):
+    with pytest.raises(ExportError, match="add --pins D[12]=PINS_JSON"):
+        export(tmp_path, monkeypatch, die_pins=pins)
+
+
+def test_a_face_up_die_needs_no_pillars(tmp_path, monkeypatch):
+    """A wire-bonded die stands beside the flipped ones without any."""
+    assembly = pair()
+    pillars = pillars_of(assembly)[:3]
+    del assembly["components"][2]["orientation"]
+    export(tmp_path, monkeypatch, assembly, pillars, die_pins={"D1": PINS["D1"]})
+    assert {row[0][:2] for row in bump_rows(tmp_path / "SUBSTRATE.bmap")} == {"D1"}
 
 
 def test_dies_with_records_are_refused(tmp_path):
     with pytest.raises(ExportError, match="works with --pins only"):
-        export_views_fixture(tmp_path, pillars=pillars_of(pair()))
+        export_views_fixture(tmp_path, top_verilog=None, pillars=pillars_of(pair()))
 
 
-def _files(tmp_path, assembly, design):
-    """The assembly as a KiCad export leaves it (no netlist), its design, its
-    pillars and its pin lists, as files."""
-    (tmp_path / "a.chiplet").write_text(yaml.safe_dump(assembly, sort_keys=False))
-    (tmp_path / "design.chiplet").write_text(yaml.safe_dump(design, sort_keys=False))
+def test_command_line_takes_the_nets_of_the_design(tmp_path, monkeypatch, capsys):
+    """The finished file of a KiCad export has no netlist; its design has."""
+    monkeypatch.setattr(chiplet2dbx, "_bump_lef_generator", _StubGenerator)
+    boxes = centred(pair())
+    monkeypatch.setattr(chiplet2dbx, "load_die_box",
+                        lambda contract, die, *args, **kwargs: boxes[die["id"]])
+    design, assembly = pair(), pair()
+    del assembly["netlist"]
+    for name, doc in (("a", assembly), ("design", design)):
+        (tmp_path / (name + ".chiplet")).write_text(yaml.safe_dump(doc, sort_keys=False))
     (tmp_path / "a.pillars.json").write_text(json.dumps({
         "schema": pillar_manifest.PILLAR_MANIFEST_SCHEMA, "version": "1.1.0",
-        "units": "um",
-        "pillars": [dict(p, diameter_um=44.0, moved_by_auto_resolve=False)
-                    for p in pillars_of(pair())]}))
+        "units": "um", "pillars": [
+            dict(p, diameter_um=44.0, moved_by_auto_resolve=False)
+            for p in pillars_of(design)]}))
+    for layout in ("d1.gds", "d2.gds"):
+        (tmp_path / layout).touch()
+    args = ["--chiplet", str(tmp_path / "a.chiplet"), "--out-dir", str(tmp_path / "out"),
+            "--pillars", str(tmp_path / "a.pillars.json")]
+    for ref, pins in PINS.items():
+        path = tmp_path / (ref + ".pins.json")
+        path.write_text(json.dumps({"dbu_um": 0.001, "pins": [
+            {"name": p["name"], "center_x_dbu": p["x_um"] * 1000,
+             "center_y_dbu": p["y_um"] * 1000} for p in pins]}))
+        args += ["--pins", "%s=%s" % (ref, path), "--contract", "%s=%s" % (ref, tmp_path)]
+    assert chiplet2dbx.main(args) != 0
+    assert "give the design it was made from with --netlist" in capsys.readouterr().err
+    assert chiplet2dbx.main(args + ["--netlist", str(tmp_path / "design.chiplet")]) == 0
+    row = bump_rows(tmp_path / "out" / "SUBSTRATE.bmap")[0]
+    assert row[2:] == ["350", "250", "D1_d_0_", "bus[0]"]
 
 
-@pytest.mark.parametrize("edit, message", [
-    (None, None),
-    (lambda design: design["components"][1].update(top_cell="OTHER"), r"dies are D1 \(OTHER\), D2 \(DIE_B\), the assembly's are D1 \(DIE_A\)"),
-    (_without_netlist, "has no netlist"),
-])
-def test_netlist_comes_from_the_design(tmp_path, monkeypatch, edit, message):
-    assembly, design = pair(), pair()
-    _without_netlist(assembly)
-    if edit:
-        edit(design)
-        with pytest.raises(ExportError, match=message):
-            with_netlist(assembly, design)
-        return
-    _files(tmp_path, assembly, design)
-    loaded = with_netlist(
-        chiplet2dbx.load_chiplet(tmp_path / "a.chiplet"),
-        chiplet2dbx.load_chiplet(tmp_path / "design.chiplet"))
-    out = export(tmp_path / "out", monkeypatch, loaded,
-                 pillars=tmp_path / "a.pillars.json")
-    assert bump_rows(out / "SUBSTRATE.bmap")[0][5] == "bus[0]"
+def test_an_empty_manifest_is_named(tmp_path):
+    path = tmp_path / "a.pillars.json"
+    path.write_text(json.dumps({
+        "schema": pillar_manifest.PILLAR_MANIFEST_SCHEMA, "version": "1.1.0",
+        "units": "um", "pillars": []}))
+    with pytest.raises(ExportError, match="manifest .*a.pillars.json has no pillars"):
+        chiplet2dbx.export_3dblox(pair(), tmp_path, pillars=path)
+
+
+def test_netlist_of_another_design_is_refused():
+    design, assembly = pair(), pair()
     with pytest.raises(ExportError, match="netlist of its own"):
-        with_netlist(loaded, design)
+        with_netlist(assembly, design, "design.chiplet")
+    del assembly["netlist"]
+    design["components"][1]["top_cell"] = "OTHER"
+    with pytest.raises(ExportError, match=(
+            r"^design.chiplet, .* dies are D1 \(OTHER\), D2 \(DIE_B\), "
+            r"the assembly's are D1 \(DIE_A\)")):
+        with_netlist(assembly, design, "design.chiplet")
+    with pytest.raises(ExportError, match="^design.chiplet, .* has no netlist"):
+        with_netlist(assembly, assembly, "design.chiplet")
+
+
+def run_written_check(tmp_path, assembly, pillars):
+    _export_with_bumps(assembly, tmp_path, PINS, pillars=pillars)
+    script, = tmp_path.glob("*.check.tcl")
+    return _run_openroad(tmp_path, script.name, read="source %s")
 
 
 # What the target reports: no edit, nothing; each edit, the pads and pillars
@@ -238,12 +321,10 @@ def test_live_check_sees_a_die_in_the_wrong_place(tmp_path, edit, unmatched):
     pillars = pillars_of(assembly)
     if edit:
         edit(assembly)
-    _dbv, dbx, _extra = _export_with_bumps(assembly, tmp_path, PINS, pillars=pillars)
-    script = next(tmp_path.glob("*.check.tcl")).read_text().splitlines()
-    rules = [line for line in script if line.startswith("add_3dblox")]
-    output = _run_openroad(tmp_path, dbx.name, before_check=rules)
+    output = run_written_check(tmp_path, assembly, pillars)
     if not edit:
         _assert_clean(output)
+        assert "Nets compared at 6 of 6 die bumps" in output
     else:
         assert "Found %d alignment marker violation" % unmatched in output, output
 
@@ -254,6 +335,7 @@ def test_live_check_sees_two_nets_exchanged(tmp_path):
     pillars = pillars_of(assembly)
     pillars[0]["pin_name"], pillars[1]["pin_name"] = (
         pillars[1]["pin_name"], pillars[0]["pin_name"])
-    _dbv, dbx, _extra = _export_with_bumps(assembly, tmp_path, PINS, pillars=pillars)
-    output = _run_openroad(tmp_path, dbx.name)
-    assert output.count("[WARNING ODB-0208]") == 2, output
+    output = run_written_check(tmp_path, assembly, pillars)
+    found = {line for line in output.splitlines() if "[WARNING ODB-0208]" in line}
+    assert len(found) == 2, output
+    assert "alignment marker" not in output
