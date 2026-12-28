@@ -19,7 +19,7 @@ CONFIG = ADK_ROOT / "config"
 SCHEMA = CONFIG / "schema"
 # The number of the config files, which other tools compare. It moves when one of
 # them changes, not with VERSION; change it here together with the files.
-CONFIG_VERSION = "0.3.0"
+CONFIG_VERSION = "0.3.1"
 
 
 def _latest_changelog_version() -> str:

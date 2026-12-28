@@ -29,15 +29,15 @@ before the adapter is eval'd):
 |----------------|----------------------------------------------------------------|
 | `IXN_spacing`  | Min edge-to-edge spacing between attachment points (um)        |
 | `IXN_pitch`    | Min centre-to-centre pitch (um)                                |
-| `IXN_pad_size` | Representative pad size (um); used for the pitch-to-space convert |
+| `IXN_pad_size` | Opening of one attachment point (um); the pitch must be larger |
 
 Each key is set as [the interposer README](../interposer/README.md#optional-rule-overrides)
 describes: one literal `interconnect_rules['NAME'] = NUMBER` per line, above
 any other code in the adapter. The ADK tools refuse any other line naming a
 rule table.
 
-The deck has no native pitch check, so it tests pitch as a spacing of
-`pitch - pad_size`.
+The deck measures the pitch between the centres of the drawn openings, whatever
+their size.
 
 An adapter MAY declare `interconnect_region` to narrow the checked region; if
 omitted, the deck uses `chiplet_attachment_input` (exposed by the interposer

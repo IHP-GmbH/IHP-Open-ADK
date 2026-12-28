@@ -25,9 +25,8 @@
 #     IXN.unassociated instead of being silently unchecked.
 #
 # interconnect_region defaults to chiplet_attachment_input; an adapter MAY
-# narrow it. The pitch->space conversion mirrors the interposer deck
-# (6_9_copperpillar.drc, rule Padc.e): KLayout has no native pitch check, so
-# min_space = pitch - pad_size (conservative for pads larger than pad_size).
+# narrow it. The pitch is measured from centre to centre, so an opening of
+# another size than IXN_pad_size is judged at its true pitch.
 
 logger.info('ADK: starting interconnect-axis DRC checks')
 
@@ -38,6 +37,50 @@ ixn_region = (defined?(interconnect_region) && !interconnect_region.nil?) ? inte
 # measures a few nm short of it. Same 10 nm discretization tolerance as the
 # interposer deck's circle checks (6_9_copperpillar.drc Padc.c).
 ixn_circle_tol = 0.01
+
+# The method's pitch and opening. At a pitch not larger than the opening,
+# openings that keep the pitch would touch.
+ixn_pitch_and_size = lambda do |rules, owner|
+  pitch, size = rules['IXN_pitch'].to_f, rules['IXN_pad_size'].to_f
+  raise "#{owner}: IXN_pitch (#{pitch}) must exceed IXN_pad_size (#{size})." if pitch <= size
+  [pitch, size]
+end
+
+# Pairs of openings with centres nearer than the pitch. extent_refs draws a
+# square of 2 dbu on the centre of each opening's bounding box; the space
+# between two squares is the pitch less that width.
+ixn_pitch_check = lambda do |openings, pitch|
+  openings.extent_refs(:center).space(pitch.um - ixn_circle_tol - 2 * dbu, euclidian)
+end
+
+# Openings that touch or overlap have no space between them, but reach this deck
+# as one merged polygon. A single opening has no corner that points inwards, is
+# as wide as it is high, and as wide along one diagonal as along the other. The
+# outline of openings that overlap has such a corner, or differs in one of the
+# two. Four squares that touch in a square do neither, but are two openings wide.
+# An opening longer than it is wide is reported too: a method has one opening
+# size. Not found: squares that overlap evenly in a square, which draw the same
+# polygon as one larger opening.
+# The corner limit, in degrees, is above the bends that the grid gives a circle.
+# The width limit is a part of the width; a circle drawn with 24 corners or more
+# stays below it.
+ixn_inward_corner = 5.0
+ixn_width_tol = 0.01
+ixn_touching = lambda do |openings, size|
+  extent = lambda { |values| values.max - values.min }
+  touching = polygon_layer
+  openings.merged.data.each do |polygon|
+    points = polygon.each_point_hull.to_a
+    width, height = extent.call(points.map(&:x)), extent.call(points.map(&:y))
+    tol = ixn_width_tol * width
+    rising  = extent.call(points.map { |p| p.x + p.y }) / Math.sqrt(2)
+    falling = extent.call(points.map { |p| p.x - p.y }) / Math.sqrt(2)
+    touching.insert(polygon) if (width - height).abs > tol ||
+                                (rising - falling).abs > tol ||
+                                width >= 2 * size / dbu - tol
+  end
+  touching | openings.interacting(openings.corners(ixn_inward_corner .. 180.0))
+end
 
 ixn_per_method = (defined?(ixn_methods) && !ixn_methods.nil?) ? ixn_methods : nil
 ixn_has_adapter = defined?(interconnect_adapter) && !interconnect_adapter.nil?
@@ -62,7 +105,10 @@ if ixn_per_method
           "Manifest instances: #{manifest_instances.sort.join(', ')}."
   end
 
+  # The spacing is measured on the part of the openings inside the dies. The
+  # pitch needs their centres, so it takes each opening whole.
   ixn_method_regions = {}
+  ixn_method_openings = {}
   ixn_method_ids.each do |mid|
     dies = ixn_per_method[mid]['dies']
     poly = polygon_layer
@@ -72,6 +118,7 @@ if ixn_per_method
       poly.insert(RBA::Polygon.new(pts))
     end
     ixn_method_regions[mid] = ixn_region & poly
+    ixn_method_openings[mid] = ixn_region.overlapping(poly)
   end
 
   ixn_method_ids.each do |mid|
@@ -81,15 +128,16 @@ if ixn_per_method
     ixn_b_value = mdef['IXN_spacing'].to_f
     logger.info("ADK: IXN.b.#{mid}")
     ixn_b = region.space(ixn_b_value.um - ixn_circle_tol, euclidian)
-    ixn_b.output("IXN.b.#{mid}", "IXN.b.#{mid} : Min. attachment-point spacing for #{mid} is #{ixn_b_value} um")
+    ixn_b_message = "IXN.b.#{mid} : Min. attachment-point spacing for #{mid} is #{ixn_b_value} um"
+    ixn_b.output("IXN.b.#{mid}", ixn_b_message)
     ixn_b.forget
 
-    ixn_pitch_value = mdef['IXN_pitch'].to_f
-    ixn_pad_size    = mdef['IXN_pad_size'].to_f
-    raise "Interconnect method '#{mid}': IXN_pitch (#{ixn_pitch_value}) must " \
-          "exceed IXN_pad_size (#{ixn_pad_size})." if ixn_pitch_value <= ixn_pad_size
+    ixn_pitch_value, ixn_pad_size = ixn_pitch_and_size.call(mdef, "Interconnect method '#{mid}'")
+    ixn_b_touch = ixn_touching.call(ixn_method_openings[mid], ixn_pad_size)
+    ixn_b_touch.output("IXN.b.#{mid}", ixn_b_message)
+    ixn_b_touch.forget
     logger.info("ADK: IXN.e.#{mid}")
-    ixn_e = region.space((ixn_pitch_value - ixn_pad_size).um - ixn_circle_tol, euclidian)
+    ixn_e = ixn_pitch_check.call(ixn_method_openings[mid], ixn_pitch_value)
     ixn_e.output("IXN.e.#{mid}", "IXN.e.#{mid} : Min. attachment-point pitch for #{mid} is #{ixn_pitch_value} um")
     ixn_e.forget
   end
@@ -114,19 +162,21 @@ if ixn_per_method
   # reported as IXN.unassociated (a coverage finding, not a geometric one).
   ixn_claimed = ixn_method_regions.values.reduce { |a, b| a + b }
   ixn_unclaimed = ixn_region - ixn_claimed
+  ixn_unclaimed_openings = ixn_region.not_overlapping(ixn_claimed)
   if ixn_has_adapter
     ixn_b_value = interconnect_rules['IXN_spacing'].to_f
     logger.info('ADK: IXN.b.unclaimed')
     ixn_b = ixn_unclaimed.space(ixn_b_value.um - ixn_circle_tol, euclidian)
-    ixn_b.output('IXN.b.unclaimed', "IXN.b.unclaimed : Min. attachment-point spacing is #{ixn_b_value} um (pads outside every method region)")
+    ixn_b_message = "IXN.b.unclaimed : Min. attachment-point spacing is #{ixn_b_value} um (pads outside every method region)"
+    ixn_b.output('IXN.b.unclaimed', ixn_b_message)
     ixn_b.forget
 
-    ixn_pitch_value = interconnect_rules['IXN_pitch'].to_f
-    ixn_pad_size    = interconnect_rules['IXN_pad_size'].to_f
-    raise "Interconnect adapter: IXN_pitch (#{ixn_pitch_value}) must exceed " \
-          "IXN_pad_size (#{ixn_pad_size})." if ixn_pitch_value <= ixn_pad_size
+    ixn_pitch_value, ixn_pad_size = ixn_pitch_and_size.call(interconnect_rules, 'Interconnect adapter')
+    ixn_b_touch = ixn_touching.call(ixn_unclaimed_openings, ixn_pad_size)
+    ixn_b_touch.output('IXN.b.unclaimed', ixn_b_message)
+    ixn_b_touch.forget
     logger.info('ADK: IXN.e.unclaimed')
-    ixn_e = ixn_unclaimed.space((ixn_pitch_value - ixn_pad_size).um - ixn_circle_tol, euclidian)
+    ixn_e = ixn_pitch_check.call(ixn_unclaimed_openings, ixn_pitch_value)
     ixn_e.output('IXN.e.unclaimed', "IXN.e.unclaimed : Min. attachment-point pitch is #{ixn_pitch_value} um (pads outside every method region)")
     ixn_e.forget
 
@@ -170,16 +220,17 @@ else
   logger.info('ADK: IXN.b')
   ixn_b_value = interconnect_rules['IXN_spacing'].to_f
   ixn_b = ixn_region.space(ixn_b_value.um - ixn_circle_tol, euclidian)
-  ixn_b.output('IXN.b', "IXN.b : Min. attachment-point spacing is #{ixn_b_value} um")
+  ixn_b_message = "IXN.b : Min. attachment-point spacing is #{ixn_b_value} um"
+  ixn_b.output('IXN.b', ixn_b_message)
   ixn_b.forget
 
-  # Rule IXN.e -- minimum pitch, converted to a spacing (min_space = pitch - pad_size).
+  # Rule IXN.e -- minimum pitch between the centres of two attachment points.
   logger.info('ADK: IXN.e')
-  ixn_pitch_value = interconnect_rules['IXN_pitch'].to_f
-  ixn_pad_size    = interconnect_rules['IXN_pad_size'].to_f
-  raise "Interconnect adapter: IXN_pitch (#{ixn_pitch_value}) must exceed " \
-        "IXN_pad_size (#{ixn_pad_size})." if ixn_pitch_value <= ixn_pad_size
-  ixn_e = ixn_region.space((ixn_pitch_value - ixn_pad_size).um - ixn_circle_tol, euclidian)
+  ixn_pitch_value, ixn_pad_size = ixn_pitch_and_size.call(interconnect_rules, 'Interconnect adapter')
+  ixn_b_touch = ixn_touching.call(ixn_region, ixn_pad_size)
+  ixn_b_touch.output('IXN.b', ixn_b_message)
+  ixn_b_touch.forget
+  ixn_e = ixn_pitch_check.call(ixn_region, ixn_pitch_value)
   ixn_e.output('IXN.e', "IXN.e : Min. attachment-point pitch is #{ixn_pitch_value} um")
   ixn_e.forget
 end
