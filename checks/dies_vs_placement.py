@@ -331,9 +331,9 @@ class Comparison:
                   for c in components
                   if c.get("type") not in ("die", "interposer")
                   and (_view(c) or c.get("layout"))]
+        self.top = _top(self.layout, carrier.get("top_cell"), gds_path)
         self.free, corner = self._sort_top(
-            _top(self.layout, carrier.get("top_cell"), gds_path),
-            self._interposer_top(carrier), others)
+            self.top, self._interposer_top(carrier), others)
         if corner.empty():
             raise CheckError("the assembly GDS %s holds no interposer: nothing "
                              "is drawn beside the dies" % gds_path)

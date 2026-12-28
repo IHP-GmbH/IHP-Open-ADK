@@ -109,6 +109,14 @@ expected. The in-image verify gate has the binary and runs everything.
   share a cell name, abstracts, missing layout files, and the exit codes.
   `importorskip`s PyYAML and `klayout.db`.
 
+- `test_drawn_pillars_vs_pads.py`: the check of the drawn pillars and solder
+  bumps against the die pads and the pillar record
+  (`checks/drawn_pillars_vs_pads.py`). Draws an assembly with a turned flip-chip
+  die on pillars and a face-up die on solder bumps, whose pad places are written
+  down as numbers. Covers moved, missing, extra and incomplete pillars, each
+  layer's size, the limit from the grid, moves of the export, wrong records,
+  external pads and the input errors. `importorskip`s PyYAML and `klayout.db`.
+
 ## Migration equivalence gate
 
 The load-bearing invariant is that switching the boundary source must not change
