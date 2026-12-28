@@ -15,9 +15,9 @@ the words of two descriptions; no rule value changes.
 - `ASM.b` reports two dies that share an edge, turned dies too. It used to read
   them as one outline and found nothing; dies that meet at a corner were found.
 - `IXN.b` (also per method and `.unclaimed`) reports openings that touch or
-  overlap. They reach the deck as one polygon, and it found nothing. An opening
-  that is longer than it is wide is reported too, since a method has one
-  opening size.
+  overlap. They reach the deck as one polygon, and it found nothing. A single
+  opening that is longer than it is wide, has an inward corner, or is twice as
+  wide as `IXN_pad_size` is reported too, since a method has one opening size.
 - `IXN.e` (also per method and `.unclaimed`) measures the pitch between the
   centres of the drawn openings. It used to test the gap against `IXN_pitch`
   less `IXN_pad_size`, so openings smaller than `IXN_pad_size` passed below the

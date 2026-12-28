@@ -583,6 +583,10 @@ def _octagon(size, x, y):
     return _circle(size, x, y, points=8)
 
 
+def _circle_of(points):
+    return lambda size, x, y: _circle(size, x, y, points)
+
+
 def _turned(outline, degrees):
     """The outline as an opening of a die that is turned, rounded to the grid."""
     return lambda size, x, y: outline(size, 0, 0).transformed(
@@ -600,6 +604,14 @@ _TOUCHING_CASES = {
     "circles-oblique": (_circle, 35, [(7, 3)], True),
     "circles-diagonal": (_circle, 35, [(5, 5)], True),
     "four-squares": (_square, 35, [(35, 0), (0, 35), (35, 35)], True),
+    "squares-turned-45-overlap": (_turned(_square, 45), 35, [(20, 20)], True),
+    "four-circles-overlap": (_circle, 35, [(10, 0), (0, 10), (10, 10)], True),
+    "four-circles-in-a-diamond": (_circle, 35, [(10, 10), (0, 20), (-10, 10)], True),
+    "nine-circles-overlap": (_circle, 35, [(10 * i, 10 * j) for i in range(3)
+                                           for j in range(3) if i or j], True),
+    "circle-of-26-corners": (_circle_of(26), 35, [], False),
+    "circle-of-50-corners": (_circle_of(50), 35, [], False),
+    "circle-of-1000-corners": (_circle_of(1000), 35, [], False),
     "drawn-twice": (_circle, 35, [(0, 0)], False),
     "small-circle": (_circle, 30, [], False),
     "circle": (_circle, 35, [], False),
