@@ -31,7 +31,7 @@ import pytest
 
 # The exporter's vendored chiplet_format_io reader needs PyYAML. Skip this
 # module (instead of erroring the whole collection) where it is missing.
-pytest.importorskip("yaml", reason="chiplet2dbx needs PyYAML")
+yaml = pytest.importorskip("yaml", reason="chiplet2dbx needs PyYAML")
 
 ADK_ROOT = Path(__file__).resolve().parents[1]
 if str(ADK_ROOT / "openroad") not in sys.path:
@@ -2086,34 +2086,63 @@ def test_live_check_3dblox_synthetic(tmp_path):
     _assert_clean(_run_openroad(tmp_path, dbx.name))
 
 
-#: Metal_Test.gds's top-cell bbox, the die of both demo dies: its GDS origin
-#: is not the outline's centre (31.202 um off in y).
-METAL_TEST_BOX = [-389.0, -1298.798, 389.0, 1361.202]
+#: The frame of both demo dies: the GDS origin is not the outline's centre
+#: (31 um off in y), so a die placed by its origin alone lands beside its place.
+DEMO_DIE_BOX = [-389.0, -1299.0, 389.0, 1361.0]
+DEMO_PINS = [
+    {"name": "GND", "x_um": -200.0, "y_um": -1100.0},
+    {"name": "GND", "x_um": 200.0, "y_um": -1100.0},
+    {"name": "RF_IN", "x_um": -200.0, "y_um": 1150.0},
+    {"name": "RF_OUT", "x_um": 200.0, "y_um": 1150.0},
+]
 
 
-def _demo_boxes(assembly):
-    dies = [c for c in assembly["components"] if c["type"] == "die"]
-    if any(c.get("top_cell") != "Metal_Test" for c in dies):
-        pytest.skip("the demo's dies are not Metal_Test; no box for them")
-    return {str(c["id"]): METAL_TEST_BOX for c in dies}
+def _demo_chiplet(tmp_path):
+    """Two dies of one layout on two attachment methods, one of them turned,
+    and an interposer with wire-bond pads: written to a file and read back."""
+    mount = 10.81
 
+    def die(ident, method, stack, x, turn):
+        return {"id": ident, "type": "die", "anchor": "gds_origin", "technology": "sg13g2",
+                "connection": method, "orientation": "flip_chip",
+                "layout": "chiplets/demo_die.gds", "top_cell": "DEMO_DIE",
+                "dimensions": {"width": 778.0, "height": 2660.0, "thickness": 300.0},
+                "position": {"x": x, "y": 2800.0, "z": mount + stack},
+                "rotation": {"z": turn}}
 
-def _demo_chiplet_path():
-    env = os.environ.get("CHIPLET2DBX_DEMO_CHIPLET")
-    demo = Path(env) if env else (
-        ADK_ROOT.parent / "kicad_designs" / "interposer_wire_bonding_demo"
-        / "interposer_wire_bonding_demo.chiplet")
-    return demo if demo.is_file() else None
+    assembly = {
+        "format_version": "1.0",
+        "assembly": {"name": "wire_bond_demo", "units": "um"},
+        "technologies": {"intm4tm2": {"dbu": 0.001}, "sg13g2": {"dbu": 0.001}},
+        "connection_stacks": {
+            "cupillar_opt1": {"layers": [
+                {"name": "CuPillar", "material": "Cu", "height": 28.0, "diameter": 44.0},
+                {"name": "SnAgCap", "material": "SnAg", "height": 16.0, "diameter": 44.0}]},
+            "cupillar_opt3": {"layers": [
+                {"name": "CuPillar", "material": "Cu", "height": 42.0, "diameter": 54.0},
+                {"name": "SnAgCap", "material": "SnAg", "height": 19.0, "diameter": 54.0}]}},
+        "components": [
+            {"id": "interposer", "type": "interposer", "anchor": "bbox_center",
+             "technology": "intm4tm2", "layout": "demo_interposer.gds", "top_cell": "INTERPOSER",
+             "dimensions": {"width": 6492.0, "height": 5602.0, "thickness": 13.83},
+             "position": {"x": 3246.0, "y": 2801.0, "z": 0.0},
+             "attachment_surface_z": mount,
+             "io_pads": [
+                 {"id": "J1", "io_class": "wire_bond", "net": "gnd", "layer": "TopMetal2",
+                  "position": {"x": 500.0, "y": 1148.0}, "size": {"x": 100.0, "y": 100.0}}]},
+            die("U1", "cupillar_opt1", 44.0, 1700.0, 0.0),
+            die("U2", "cupillar_opt3", 61.0, 4600.0, 90.0)],
+    }
+    path = tmp_path / "wire_bond_demo.chiplet"
+    path.write_text(yaml.safe_dump(assembly, sort_keys=False))
+    return chiplet2dbx.load_chiplet(path)
 
 
 @needs_openroad_image
 def test_live_check_3dblox_wire_bond_demo(tmp_path):
-    demo = _demo_chiplet_path()
-    if demo is None:
-        pytest.skip("wire-bond demo .chiplet not available")
-    assembly = chiplet2dbx.load_chiplet(demo)
-    dbv, dbx, _ = chiplet2dbx.export_3dblox(assembly, tmp_path,
-                                            die_boxes=_demo_boxes(assembly))
+    dbv, dbx, _ = chiplet2dbx.export_3dblox(
+        _demo_chiplet(tmp_path), tmp_path,
+        die_boxes={"U1": DEMO_DIE_BOX, "U2": DEMO_DIE_BOX})
     _assert_clean(_run_openroad(tmp_path, dbx.name))
 
 
@@ -2209,16 +2238,9 @@ def test_unknown_manifest_method_fails_loudly(tmp_path):
 
 @needs_openroad_image
 def test_live_check_3dblox_demo_with_bumps(tmp_path):
-    demo = _demo_chiplet_path()
-    pins = os.environ.get("CHIPLET2DBX_DEMO_PINS")
-    pins = Path(pins) if pins else (
-        ADK_ROOT.parent / "adk-tools" / "examples" / "two_die_interposer"
-        / "chiplets" / "metal_test_chiplet.pins.json")
-    if demo is None or not pins.is_file():
-        pytest.skip("wire-bond demo .chiplet or pins.json not available")
-    assembly = chiplet2dbx.load_chiplet(demo)
     dbv, dbx, _ = _export_with_bumps(
-        assembly, tmp_path, {"U1": pins, "U2": pins}, _demo_boxes(assembly))
+        _demo_chiplet(tmp_path), tmp_path, {"U1": DEMO_PINS, "U2": DEMO_PINS},
+        {"U1": DEMO_DIE_BOX, "U2": DEMO_DIE_BOX})
     _assert_clean(_run_openroad(tmp_path, dbx.name))
 
 
