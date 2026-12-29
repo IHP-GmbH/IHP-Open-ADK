@@ -21,7 +21,8 @@ end
 $stdout.sync = true
 
 #------------------------------------------------------------------------------
-# KLayout runtime defaults
+# KLayout runtime defaults. Nothing reads $run_mode or $threads; they stay for
+# callers that set them.
 #------------------------------------------------------------------------------
 $run_mode = 'tiling' if $run_mode.nil?
 $threads  = 4 if $threads.nil?
@@ -80,8 +81,14 @@ end
 # The adapters set the values of their own process in `drc_rules`. It starts
 # empty, so that a value an adapter sets to the ADK's number counts as set too;
 # reading one that nobody set gives the ADK's number, or the interposer's where it has
-# a file of its own, and the run says so.
-drc_rules = Hash.new { |_, key| adk_rules[key] }
+# a file of its own. Each rule that runs with such a number is named at the end.
+drc_rules = Hash.new do |_, key|
+  adk_rules.fetch(key) do
+    raise "ADK rule parameters have no '#{key}'" unless kit_assembly_rules
+    raise "#{kit_assembly_rules} does not state #{key}. An interposer's own file is used whole, " \
+          "and no value is taken from the ADK in its place. Add #{key}."
+  end
+end
 file_number_texts = {}
 name_file_number = lambda do |key, rule_text|
   file_number_texts[key] = rule_text unless drc_rules.key?(key)
@@ -299,7 +306,7 @@ file_number_texts.each do |key, rule_text|
   end
 end
 unless file_number_texts.empty? || kit_assembly_rules
-  logger.info('If your process needs another number, set it in the adapter, one line for each: ' \
+  logger.info('If your process needs another number, set it at the top of the adapter, one line for each: ' \
               "drc_rules['#{file_number_texts.keys.first}'] = <number>.")
 end
 

@@ -73,4 +73,4 @@ boundary manifest. See
 - `ihp_sbump`: IHP/PacTech SAC305 solder bump.
 - `vendorx_microbump`: fictional non-IHP fine-pitch microbump demo.
 
-See `../../docs/adapter_contract.md` and `../../docs/architecture.md`.
+See `../../docs/adapter_contract.md`.

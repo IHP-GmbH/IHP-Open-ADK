@@ -234,8 +234,8 @@ def _own_number_lines(printed):
             if "the ADK's own number" in line]
 
 
-HINT = ("If your process needs another number, set it in the adapter, one line for "
-        "each: drc_rules['{}'] = <number>.")
+HINT = ("If your process needs another number, set it at the top of the adapter, one "
+        "line for each: drc_rules['{}'] = <number>.")
 
 
 @pytest.mark.parametrize("line, left_out", [
@@ -257,7 +257,8 @@ def test_a_rule_value_left_out_is_said(run, tmp_path, line, left_out):
     assert "own number" not in (tmp_path / "report.lyrdb").read_text()
 
 
-def test_the_wire_bond_distance_is_said_when_there_are_pads(run, two_bumps, tmp_path):
+def _put_the_die_in_a_cell(two_bumps):
+    """Interposer pads are told from die pads by the die's cell."""
     sidecar = two_bumps.with_suffix(".boundaries.json")
     manifest = json.loads(sidecar.read_text())
     layout = kdb.Layout()
@@ -267,6 +268,10 @@ def test_the_wire_bond_distance_is_said_when_there_are_pads(run, two_bumps, tmp_
     layout.write(str(two_bumps))
     manifest["boundaries"][0].update(instance="U1", source_die="DIE", cell="DIE")
     sidecar.write_text(json.dumps(manifest))
+
+
+def test_the_wire_bond_distance_is_said_when_there_are_pads(run, two_bumps, tmp_path):
+    _put_the_die_in_a_cell(two_bumps)
     _, printed = run(OWN, interposer_line=WIRE_BOND_PADS)
     assert _own_number_lines(printed) == _said(tmp_path, "ASM_b", "ASM_e", "ASM_g")
 
@@ -274,6 +279,22 @@ def test_the_wire_bond_distance_is_said_when_there_are_pads(run, two_bumps, tmp_
 def test_a_bump_adapter_that_sets_a_rule_value_counts(run, tmp_path):
     _, printed = run(OWN, bump_line="drc_rules['ASM_b'] = 300.0\n")
     assert _own_number_lines(printed) == _said(tmp_path, "ASM_e")
+
+
+@pytest.mark.parametrize("key", sorted(RULE_TEXTS))
+def test_a_rule_value_the_adk_does_not_state_stops_the_run(
+        run, two_bumps, tmp_path, monkeypatch, key):
+    tree = tmp_path / "adk"
+    shutil.copytree(ADK_ROOT, tree, ignore=shutil.ignore_patterns(".git", "tests", "docs"))
+    table = tree / "config" / "rule_params.json"
+    data = json.loads(table.read_text())
+    del data["rules"][key]
+    table.write_text(json.dumps(data))
+    monkeypatch.setattr(sys.modules[__name__], "RUNNER", tree / "klayout" / "drc" / "run_drc.py")
+    _put_the_die_in_a_cell(two_bumps)
+    code, printed = run(OWN, interposer_line=WIRE_BOND_PADS)
+    assert code == 2, printed
+    assert f"ADK rule parameters have no '{key}'" in printed
 
 
 # --- what a run did not check ------------------------------------------------ #

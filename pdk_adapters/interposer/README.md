@@ -60,8 +60,8 @@ end
 ## Optional rule overrides
 
 An adapter MAY set entries of the shared `drc_rules` dict. One it leaves out
-keeps the ADK's number from `config/rule_params.json`, and the DRC names that
-rule and the number at the end of its output:
+keeps the ADK's number from `config/rule_params.json`. At the end of its output
+the DRC names each rule that ran with such a number:
 
 ```ruby
 # This interposer's own chiplet spacing rule (the default ASM_b is 200.0)
@@ -128,7 +128,7 @@ begin with it is refused: the file would then belong to another interposer.
 - Declare rules. Rules belong exclusively to the ADK deck.
 - Declare or modify the chiplet boundary. It is injected by the ADK from the
   per-assembly boundary manifest (`config/schema/boundary_manifest.schema.json`),
-  not a layer adapters can touch. See `docs/layer_registry.md`.
+  not a layer adapters can touch.
 - Import other `.drc` files. Adapters are self-contained.
 
 ## Naming and selection
