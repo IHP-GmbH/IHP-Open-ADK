@@ -53,7 +53,8 @@ the words of three descriptions; no rule value changes.
 - Added `checks/drawn_pillars_vs_pads.py`, which compares the pillars and solder
   bumps drawn in a finished assembly GDS with the die pads and with the pillar
   record. One that is moved, missing, incomplete, of another size, drawn without
-  a pad or recorded otherwise is a finding (exit 1).
+  a pad or recorded otherwise is a finding (exit 1). The layers and their sizes
+  are those the methods registry states, under any name.
 - `checks/assembly_admission.py --profile strict` needs strict admission API
   revision 5 (`chiplet-format-io` 1.43.0) and no longer accepts revision 4. The
   revision 5 reader reads die contract 1.3, where a supply domain may state its

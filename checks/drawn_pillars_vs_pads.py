@@ -63,6 +63,14 @@ METHODS_SCHEMA_VERSION = "1.2"
 
 PILLAR, SOLDER_BUMP = "pillar", "solder bump"
 
+#: The layer of an anchor that is the opening. Every other one, whatever its
+#: name, is as wide as the opening and twice ``fab_params.<layer>_enclosure_um``,
+#: which is how the export draws it.
+OPENING = "passiv"
+#: The layers that lie on the pad metal. A registry may leave their own field
+#: out, because the enclosure of the pad metal, which it has to give, is theirs.
+ON_THE_PAD_METAL = ("dfpad", "recog")
+
 Layer = Tuple[int, int]
 
 
@@ -153,15 +161,30 @@ class Registry:
                     " for the method %s" % method if method else ""))
         return table[key]
 
-    def _size(self, table: Any, key: str, method: str, where: str) -> float:
+    def _size(self, table: Any, key: str, method: str, where: str,
+              zero: bool = False) -> float:
         value = self._get(table, key, method, where)
         if (isinstance(value, bool) or not isinstance(value, (int, float))
-                or not value > 0 or math.isinf(value)):
+                or not (value > 0 or zero and value == 0) or math.isinf(value)):
             raise CheckError(
                 "the methods registry %s gives %s%s = %r for the method %s. It "
-                "must be a size above zero, in um"
-                % (self.path, where, key, value, method))
+                "must be %s, in um"
+                % (self.path, where, key, value, method,
+                   "zero or more" if zero else "a size above zero"))
         return float(value)
+
+    def _enclosure(self, fab: Dict[str, Any], layer: str, method: str) -> float:
+        """How far a layer of the anchor reaches beyond the opening, in um."""
+        key = layer + "_enclosure_um"
+        if key not in fab and layer in ON_THE_PAD_METAL:
+            key = "tm2_enclosure_um"
+        if key not in fab:
+            raise CheckError(
+                "the methods registry %s gives no size for the fab_anchors layer "
+                "%s of the method %s. Add fab_params.%s to this method: how far "
+                "the layer reaches beyond the opening on each side, in um"
+                % (self.path, layer, method, key))
+        return self._size(fab, key, method, "fab_params.", zero=True)
 
     def _method(self, name: str) -> Method:
         entry = self.data["methods"][name]
@@ -180,19 +203,18 @@ class Registry:
                                  "diameter", name, body + "."))
         fab = self._get(entry, "fab_params", name)
         opening = self._size(fab, "passiv_opening_um", name, "fab_params.")
-        pad = opening + 2 * self._size(fab, "tm2_enclosure_um", name,
-                                       "fab_params.")
         anchor = self._get(self._get(self.data, "fab_anchors", name),
                            self._get(entry, "fab_anchor", name), name,
                            "fab_anchors.")
         layers = self._get(anchor, "layers", name, "fab_anchors.")
-        sizes = {"passiv": opening, "dfpad": pad, "recog": pad}
+        self._get(layers, OPENING, name, "fab_anchors layer ")
         copper = any(part.get("material") == "Cu" for part in stack)
         return Method(
             name, PILLAR if copper else SOLDER_BUMP, bodies,
-            {self._layer(self._get(layers, role, name, "fab_anchors layer "),
-                         role, name): (role, size)
-             for role, size in sizes.items()},
+            {self._layer(text, role, name):
+             (role, opening if role == OPENING
+              else opening + 2 * self._enclosure(fab, role, name))
+             for role, text in layers.items()},
             self._size(self._get(entry, "pitch_rules", name), "IXN_pitch", name,
                        "pitch_rules."))
 
