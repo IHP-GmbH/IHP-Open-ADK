@@ -2,7 +2,7 @@ assembly_rules_cases.json -- vendored cases, provenance
 =======================================================
 
 Source:         chiplet-spec, conformance/fixtures/assembly_rules_cases.json
-Pinned commit:  b9d0b32f4fbf8879badc41e7863ba6ec07185c51
+Pinned commit:  35f12f69124b6b517a0f7d7779fbbbf49927489d
 Content sha256: a969cbe95570fc2176ee8c6192c399afe3b0d50004fd2839b92d632895bd067c
 Vendored:       byte-identical, no edits.
 
