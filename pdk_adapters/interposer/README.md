@@ -102,13 +102,36 @@ override, and may refuse an adapter that overrides a rule they place by.
 ## Naming and selection
 
 Filename: `<basename>.drc`, where `<basename>` is the interposer's short name.
-That basename is what gets passed to `--interposer-adapter`; the runner resolves
-it against this directory, so `--interposer-adapter intm4tm2` loads
-`pdk_adapters/interposer/intm4tm2.drc`. An absolute path to a `.drc` is also
-accepted.
+An adapter is selected by its id, which a registry file maps to the `.drc`. The
+adapters of this repository are registered in `adk_registry.builtin.json` under
+their basename, so `--interposer-adapter intm4tm2` loads
+`pdk_adapters/interposer/intm4tm2.drc`. A path is refused, because the deck runs
+the adapter as code.
 
 The shipped adapter is `intm4tm2` (IHP 130-nm IntM4TM2 aluminum BEOL
 interposer).
+
+### An adapter outside this repository
+
+Give it an id in a registry file of your own,
+`~/.config/adk-tools/registry.json`:
+
+```json
+{
+  "schema": "adk-registry",
+  "version": "1.0",
+  "adapters": { "my_interposer": "/home/me/adapters/my_interposer.drc" }
+}
+```
+
+Then pass the id: `--interposer-adapter my_interposer`. An interconnect adapter
+goes into the same `adapters` table. To see every registered id with its file,
+run `python klayout/drc/run_drc.py --list-adapters`.
+
+If `XDG_CONFIG_HOME` is set, it takes the place of `~/.config`. To keep the
+registry file in another folder, name it `registry.json` and set
+`ADK_REGISTRY_DIR` to that folder. See
+[Registry layers](../../docs/adapter_contract.md#registry-layers).
 
 ## The interconnect axis (v0.2.0)
 

@@ -8,11 +8,14 @@ interposer geometry: same layout, different verdict.
 
 ## Location & selection
 
-An adapter is a `.drc` file under `pdk_adapters/interconnect/`; its id is the
-file basename (e.g. `ihp_cupillar`). Select it at the runner with
-`--interconnect-adapter <id>` (a shortname resolved against
-`pdk_adapters/interconnect/<id>.drc`, or an absolute path), or through the
-orchestrator via the `.chiplet` YAML's `interconnect.adapter` field.
+An adapter is a `.drc` file. Those of this repository lie in
+`pdk_adapters/interconnect/`; the id of each is its file basename (e.g.
+`ihp_cupillar`), registered in `adk_registry.builtin.json`.
+Select it at the runner with `--interconnect-adapter <id>`, or through the
+orchestrator via the `.chiplet` YAML's `interconnect.adapter` field. A path is
+refused. An adapter that lies outside this repository gets its id in a registry
+file of your own; see
+[An adapter outside this repository](../interposer/README.md#an-adapter-outside-this-repository).
 
 Omitting it is fully backward-compatible: no interconnect rules run and the
 assembly DRC behaves exactly as without this axis. The axis also activates on
