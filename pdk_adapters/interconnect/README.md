@@ -14,16 +14,16 @@ file basename (e.g. `ihp_cupillar`). Select it at the runner with
 `pdk_adapters/interconnect/<id>.drc`, or an absolute path), or through the
 orchestrator via the `.chiplet` YAML's `interconnect.adapter` field.
 
-Omitting it is fully backward-compatible: no interconnect rules run and the
-assembly DRC behaves exactly as without this axis. The axis also activates on
-a per-method file alone (`--interconnect-methods`, below), even with no
-adapter.
+The axis also runs on a per-method file alone (`--interconnect-methods`,
+below). With neither, no interconnect rule runs, and the report lists `IXN.b`
+and `IXN.e` as not checked.
 
 ## Contract
 
 An interconnect adapter is a **parameter pack**. It MUST set these keys on the
-`interconnect_rules` dict (defaults loaded from `config/interconnect.json`
-before the adapter is eval'd):
+`interconnect_rules` dict, each to a number larger than 0. There are no
+defaults: the deck stops at a number that is left out, misspelled or cannot be
+used, and names it with the adapter's file.
 
 | Key            | Meaning                                                        |
 |----------------|----------------------------------------------------------------|

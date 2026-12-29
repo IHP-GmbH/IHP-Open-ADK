@@ -59,7 +59,7 @@ render_assembly_rules(
     rules,                              # dict of ASM_* defaults (required)
     adapter_name=None,                 # interposer provenance label
     template_dir=None,                 # override the template search dir
-    interconnect_rules=None,           # IXN_* defaults
+    interconnect_rules=None,           # IXN_* values; not written yet
     interconnect_adapter_name=None,    # interconnect provenance label
 ) -> str
 ```
@@ -70,5 +70,5 @@ See `../docs/integration.md` for the downstream contract.
 
 - `dru/generate_assembly_dru.py`: the generator; reads `../config/rule_params.json`
   for `ASM_*` defaults and, when an interconnect adapter is given,
-  `../config/interconnect.json` for `IXN_*` defaults.
+  `../config/interconnect.json` for the names of the `IXN_*` values.
 - `dru/templates/assembly_rules.dru.jinja`: Jinja2 template for the rendered section.

@@ -58,6 +58,9 @@ expected. The in-image verify gate has the binary and runs everything.
   DRU generator. Regenerate with
   `python ../kicad/dru/generate_assembly_dru.py > golden/assembly_rules.dru.golden`.
 
+- `test_adapter_numbers.py`: the numbers an adapter or a per-method file states
+  are the ones that judge. One that is left out, misspelled or unusable stops the
+  deck and is named with its file; the rules a run did not check are listed.
 - `test_drc_regression.py`: runs the runner via subprocess against each fixture
   and asserts the expected ASM rule set (ASM.a overlap, ASM.b spacing and dies that touch, ASM.e min
   area, ASM.f pad-outside, ASM.g die edge to wire-bond pad, with the die's own
