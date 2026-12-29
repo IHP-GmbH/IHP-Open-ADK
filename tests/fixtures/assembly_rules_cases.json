@@ -121,47 +121,47 @@
   {
    "name": "zero",
    "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
-   "refused": " states ASM_b as 0. It must be a number larger than 0."
+   "refused": " states ASM_b as 0. It must be a finite number larger than 0."
   },
   {
    "name": "zero area",
    "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
-   "refused": " states ASM_e as 0. It must be a number larger than 0."
+   "refused": " states ASM_e as 0. It must be a finite number larger than 0."
   },
   {
    "name": "below zero",
    "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": -1.5}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
-   "refused": " states ASM_g as -1.5. It must be a number larger than 0."
+   "refused": " states ASM_g as -1.5. It must be a finite number larger than 0."
   },
   {
    "name": "a number in quotes",
    "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": \"120\", \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
-   "refused": " states ASM_b as \"120\". It must be a number larger than 0."
+   "refused": " states ASM_b as \"120\". It must be a finite number larger than 0."
   },
   {
    "name": "true",
    "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": true, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
-   "refused": " states ASM_b as true. It must be a number larger than 0."
+   "refused": " states ASM_b as true. It must be a finite number larger than 0."
   },
   {
    "name": "null",
    "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": null, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
-   "refused": " states ASM_b as null. It must be a number larger than 0."
+   "refused": " states ASM_b as null. It must be a finite number larger than 0."
   },
   {
    "name": "NaN",
    "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": NaN}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
-   "refused": " states ASM_g as NaN. It must be a number larger than 0."
+   "refused": " states ASM_g as NaN. It must be a finite number larger than 0."
   },
   {
    "name": "Infinity",
    "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": Infinity, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
-   "refused": " states ASM_e as Infinity. It must be a number larger than 0."
+   "refused": " states ASM_e as Infinity. It must be a finite number larger than 0."
   },
   {
    "name": "larger than a float",
    "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 1e999, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
-   "refused": " states ASM_b as Infinity. It must be a number larger than 0."
+   "refused": " states ASM_b as Infinity. It must be a finite number larger than 0."
   },
   {
    "name": "no rules",
