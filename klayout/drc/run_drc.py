@@ -260,15 +260,25 @@ def allowed_adapter_files() -> Set[str]:
     return allowed
 
 
-def list_adapters() -> None:
+def list_adapters() -> int:
     """Print every registered adapter id, its deck and the registry that
-    supplied it (the ``--list-adapters`` diagnostic)."""
-    for adapter_id in adk_registry.available("adapter"):
-        try:
-            res = adk_registry.resolve_adapter(adapter_id)
-            print(f"{adapter_id}\t{res.value}\t(registry: {res.source})")
-        except adk_registry.RegistryError as exc:
-            print(f"{adapter_id}\t<unresolved: {exc}>")
+    supplied it (the ``--list-adapters`` diagnostic); return the exit code.
+
+    An entry whose file cannot be resolved is marked in its row. A registry
+    that is broken as a whole gives no list."""
+    try:
+        for adapter_id in adk_registry.available("adapter"):
+            try:
+                res = adk_registry.resolve_adapter(adapter_id)
+                deck, source = str(res.value), res.source
+            except adk_registry.AdapterFileError as exc:
+                mark = "CANNOT BE READ" if exc.unreadable else "FILE MISSING"
+                deck, source = f"{mark}: {exc.path}", exc.source
+            print(f"{adapter_id}\t{deck}\t(registry: {source})")
+    except adk_registry.RegistryError as exc:
+        print(f"Cannot list the adapters. {exc}", file=sys.stderr)
+        return adk_registry.exit_code_for(exc)
+    return EXIT_CLEAN
 
 
 def _validate_boundary_structure(manifest: dict, manifest_path: Path) -> None:
@@ -626,8 +636,7 @@ def main():
     # --list-adapters is a diagnostic that needs no input layout, so it is
     # handled before argparse can demand the required --path.
     if "--list-adapters" in sys.argv[1:]:
-        list_adapters()
-        return 0
+        return list_adapters()
 
     args = parse_args()
 

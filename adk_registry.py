@@ -301,10 +301,15 @@ def _load_one(path: Path, required: bool) -> Optional[dict]:
             raise RegistrySourceError(f"registry file not found: {path}")
         return None
     try:
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         data = json.loads(text)
     except OSError as exc:
         raise RegistrySourceError(f"{path}: cannot read registry: {exc}")
+    except UnicodeDecodeError as exc:
+        raise RegistrySourceError(
+            f"{path}: registry is not UTF-8 text: invalid byte at position "
+            f"{exc.start}"
+        )
     except json.JSONDecodeError as exc:
         raise RegistrySourceError(f"{path}: registry is not valid JSON: {exc}")
     if not isinstance(data, dict):
@@ -350,6 +355,12 @@ def _merged() -> Dict[str, Dict[str, Tuple[str, Path]]]:
                     f"{type(table).__name__}."
                 )
             for key, value in table.items():
+                if not _ID_RE.match(key):
+                    raise RegistrySourceError(
+                        f"{path}: {_NS_KEY[ns]}[{key!r}] is not a valid id: "
+                        f"use letters, digits, '_', '.' and '-', and start "
+                        f"with a letter, a digit or '_'."
+                    )
                 if not isinstance(value, str):
                     raise RegistrySourceError(
                         f"{path}: {_NS_KEY[ns]}[{key!r}] must be a string "

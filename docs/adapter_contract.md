@@ -93,6 +93,10 @@ consumers log it, so which registry answered is never silent.
 `run_drc.py --list-adapters` prints the registered ids with their decks and
 sources.
 
+A registry file that is broken as a whole stops every consumer. An entry whose
+own file is gone, or lies in a folder that may not be read, stops only a run that
+selects it; any other DRC run names the entry in one line and leaves it out.
+
 ## Migration: the path form is gone
 
 Adapters used to be selectable either by shortname or by an absolute path to a

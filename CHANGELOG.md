@@ -75,6 +75,15 @@ the words of two descriptions; no rule value changes.
   gone, or lies in a folder you may not read, and the run does not use it: one
   line names the entry that was left out. Such an entry used to stop every run,
   with the shipped adapters too. Selecting it still ends with exit 5.
+- `run_drc.py --list-adapters` marks an entry whose file is gone or cannot be
+  read, and goes on. For a registry file that is broken as a whole it says which
+  file and where, and exits 5 (6 for a version it does not read). It used to end
+  in a traceback.
+- CHANGED EXIT CODE: a registry with an id of a wrong form, such as `my/bumps`,
+  is a broken registry: exit 5, with the file named. `run_drc.py` used to exit 1,
+  its code for findings too. Every reader of the registry now refuses such a
+  file, also when it asks for another id. A registry file that is not UTF-8 text
+  is exit 5 as well; it used to end in a traceback.
 - BREAKING: `chiplet2dbx.py` refuses a `gds_origin` die exported without
   `--views` unless `--contract REF=DIR` gives its die contract (in the API,
   `die_boxes=`). A command line or caller that exported such a die before

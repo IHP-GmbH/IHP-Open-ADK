@@ -24,6 +24,7 @@ import adk_registry
 
 ADK_ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ADK_ROOT / "klayout" / "drc" / "run_drc.py"
+BUILTIN_IDS = {"intm4tm2", "ihp_cupillar", "ihp_sbump", "vendorx_microbump"}
 
 
 @pytest.fixture
@@ -40,7 +41,7 @@ def user_registry(monkeypatch, tmp_path):
         if isinstance(content, dict):
             content = json.dumps({"schema": "adk-registry", "version": "1.0",
                                   "adapters": content})
-        path.write_text(content)
+        path.write_bytes(content.encode("latin-1"))
         return path
 
     return write
@@ -165,6 +166,9 @@ BROKEN = {
     "another schema": ('{"schema": "x", "version": "1.0"}', 5),
     "adapters is a list":
         ('{"schema": "adk-registry", "version": "1.0", "adapters": []}', 5),
+    "not UTF-8": ('{"schema": "adk-registry", "version": "1.0", "_": "\xff"}', 5),
+    "a path as an id": ('{"schema": "adk-registry", "version": "1.0", '
+                        '"adapters": {"my/bumps": "/work/my_bumps.drc"}}', 5),
     "a later major": ('{"schema": "adk-registry", "version": "2.0"}', 6),
 }
 
@@ -178,6 +182,50 @@ def test_a_broken_registry_file_stops_the_run(
         _assembly_drc(tmp_path, shipped)
     assert adk_registry.exit_code_for(exc.value) == code
     assert deck_spawns == []
+
+
+@pytest.mark.parametrize("text, code", BROKEN.values(), ids=BROKEN.keys())
+def test_the_list_names_the_broken_registry_file(user_registry, text, code):
+    registry = user_registry(text)
+    proc = _cli("--list-adapters")
+    assert proc.returncode == code, proc.stderr
+    assert proc.stdout == ""
+    assert proc.stderr.startswith(f"Cannot list the adapters. {registry}: ")
+    assert proc.stderr.count("\n") == 1, proc.stderr
+
+
+@pytest.mark.parametrize("case, words", [
+    ("not UTF-8", "registry is not UTF-8 text: invalid byte at position "
+                  + str(BROKEN["not UTF-8"][0].index("\xff"))),
+    ("a path as an id",
+     "adapters['my/bumps'] is not a valid id: use letters, digits, '_', '.' "
+     "and '-', and start with a letter, a digit or '_'."),
+])
+def test_the_message_says_where_the_registry_file_is_wrong(
+        user_registry, case, words):
+    registry = user_registry(BROKEN[case][0])
+    with pytest.raises(adk_registry.RegistrySourceError) as exc:
+        adk_registry.available("adapter")
+    assert str(exc.value) == f"{registry}: {words}"
+
+
+def test_the_list_marks_a_file_in_a_closed_folder(user_registry, closed_file):
+    registry = user_registry({"my_bumps": str(closed_file)})
+    proc = _cli("--list-adapters")
+    assert proc.returncode == 0, proc.stderr
+    assert (f"my_bumps\tCANNOT BE READ: {closed_file}\t(registry: {registry})"
+            in proc.stdout.splitlines())
+
+
+def test_the_list_marks_a_missing_file_and_goes_on(user_registry, tmp_path):
+    gone = tmp_path / "gone.drc"
+    registry = user_registry({"my_bumps": str(gone)})
+    proc = _cli("--list-adapters")
+    assert proc.returncode == 0, proc.stderr
+    rows = {line.split("\t")[0]: line for line in proc.stdout.splitlines()}
+    assert set(rows) == BUILTIN_IDS | {"my_bumps"}
+    assert rows["my_bumps"] == (
+        f"my_bumps\tFILE MISSING: {gone}\t(registry: {registry})")
 
 
 # --- the same with the deck itself ------------------------------------------ #
