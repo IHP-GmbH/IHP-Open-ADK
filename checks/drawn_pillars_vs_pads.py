@@ -45,7 +45,7 @@ import sys
 import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
+from typing import Any, Dict, FrozenSet, Iterator, List, Optional, Set, Tuple
 
 CHECKS_DIR = Path(__file__).resolve().parent
 if str(CHECKS_DIR) not in sys.path:
@@ -64,11 +64,10 @@ METHODS_SCHEMA_VERSION = "1.2"
 PILLAR, SOLDER_BUMP = "pillar", "solder bump"
 
 #: The layer of an anchor that is the opening. Every other one, whatever its
-#: name, is as wide as the opening and twice ``fab_params.<layer>_enclosure_um``,
-#: which is how the export draws it.
+#: name, is as wide as the opening plus twice ``fab_params.<layer>_enclosure_um``.
 OPENING = "passiv"
-#: The layers that lie on the pad metal. A registry may leave their own field
-#: out, because the enclosure of the pad metal, which it has to give, is theirs.
+#: The layers that lie on the pad metal. Without a field of their own they take
+#: the enclosure of the pad metal, ``tm2_enclosure_um``, which every method has.
 ON_THE_PAD_METAL = ("dfpad", "recog")
 
 Layer = Tuple[int, int]
@@ -79,13 +78,9 @@ class Method:
     """One attachment method: its layers with their names and sizes in um."""
     name: str
     kind: str
-    bodies: Dict[Layer, Tuple[str, float]]
-    anchor: Dict[Layer, Tuple[str, float]]
+    bodies: FrozenSet[Layer]
+    layers: Dict[Layer, Tuple[str, float]]
     pitch_um: float
-
-    @property
-    def layers(self) -> Dict[Layer, Tuple[str, float]]:
-        return {**self.bodies, **self.anchor}
 
 
 @dataclass
@@ -162,10 +157,10 @@ class Registry:
         return table[key]
 
     def _size(self, table: Any, key: str, method: str, where: str,
-              zero: bool = False) -> float:
+              *, zero: bool = False) -> float:
         value = self._get(table, key, method, where)
         if (isinstance(value, bool) or not isinstance(value, (int, float))
-                or not (value > 0 or zero and value == 0) or math.isinf(value)):
+                or not (value >= 0 if zero else value > 0) or math.isinf(value)):
             raise CheckError(
                 "the methods registry %s gives %s%s = %r for the method %s. It "
                 "must be %s, in um"
@@ -175,16 +170,17 @@ class Registry:
 
     def _enclosure(self, fab: Dict[str, Any], layer: str, method: str) -> float:
         """How far a layer of the anchor reaches beyond the opening, in um."""
+        pad_metal = self._size(fab, "tm2_enclosure_um", method, "fab_params.")
         key = layer + "_enclosure_um"
-        if key not in fab and layer in ON_THE_PAD_METAL:
-            key = "tm2_enclosure_um"
-        if key not in fab:
-            raise CheckError(
-                "the methods registry %s gives no size for the fab_anchors layer "
-                "%s of the method %s. Add fab_params.%s to this method: how far "
-                "the layer reaches beyond the opening on each side, in um"
-                % (self.path, layer, method, key))
-        return self._size(fab, key, method, "fab_params.", zero=True)
+        if key in fab:
+            return self._size(fab, key, method, "fab_params.", zero=True)
+        if layer in ON_THE_PAD_METAL:
+            return pad_metal
+        raise CheckError(
+            "the methods registry %s gives no size for the fab_anchors layer "
+            "%s of the method %s. Add fab_params.%s to this method: how far "
+            "the layer reaches beyond the opening on each side, in um"
+            % (self.path, layer, method, key))
 
     def _method(self, name: str) -> Method:
         entry = self.data["methods"][name]
@@ -192,29 +188,33 @@ class Registry:
                           name, "connection_stack.")
         diameters = {self._get(part, "name", name): part for part in stack}
         registry = self._get(self.data, "layer_registry", name)
-        bodies = {}
+        bodies = []
         for body in self._get(entry, "layers_3d", name):
             layer = self._get(registry, body, name, "layer_registry.")
             text = "%s/%s" % (self._get(layer, "gds_layer", name, body + "."),
                               self._get(layer, "gds_datatype", name, body + "."))
-            bodies[self._layer(text, body, name)] = (
-                body, self._size(self._get(diameters, body, name,
-                                           "connection_stack.layers."),
-                                 "diameter", name, body + "."))
+            bodies.append((self._layer(text, body, name), body, self._size(
+                self._get(diameters, body, name, "connection_stack.layers."),
+                "diameter", name, body + ".")))
         fab = self._get(entry, "fab_params", name)
         opening = self._size(fab, "passiv_opening_um", name, "fab_params.")
         anchor = self._get(self._get(self.data, "fab_anchors", name),
                            self._get(entry, "fab_anchor", name), name,
                            "fab_anchors.")
-        layers = self._get(anchor, "layers", name, "fab_anchors.")
-        self._get(layers, OPENING, name, "fab_anchors layer ")
+        landing = self._get(anchor, "layers", name, "fab_anchors.")
+        self._get(landing, OPENING, name, "fab_anchors layer ")     # each has one
+        layers: Dict[Layer, Tuple[str, float]] = {}
+        for layer, part, size in bodies + [
+                (self._layer(text, part, name), part, opening if part == OPENING
+                 else opening + 2 * self._enclosure(fab, part, name))
+                for part, text in landing.items()]:
+            # Parts that share a layer are drawn as one shape, the widest.
+            if layer not in layers or size > layers[layer][1]:
+                layers[layer] = part, size
         copper = any(part.get("material") == "Cu" for part in stack)
         return Method(
-            name, PILLAR if copper else SOLDER_BUMP, bodies,
-            {self._layer(text, role, name):
-             (role, opening if role == OPENING
-              else opening + 2 * self._enclosure(fab, role, name))
-             for role, text in layers.items()},
+            name, PILLAR if copper else SOLDER_BUMP,
+            frozenset(layer for layer, *_ in bodies), layers,
             self._size(self._get(entry, "pitch_rules", name), "IXN_pitch", name,
                        "pitch_rules."))
 

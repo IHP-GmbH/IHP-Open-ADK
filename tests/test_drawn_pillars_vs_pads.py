@@ -420,22 +420,26 @@ def without(case, *path):
 RING = (600, 7)
 
 
+def drawn_of_u1(case):
+    return [shapes for (ref, _), (_, shapes) in case.drawn.items() if ref == "U1"]
+
+
 def anchor(case, layers, **fab_params):
-    """Give the pillars of U1 these anchor layers, and draw the opening only."""
+    """Give the pillars of U1 these anchor layers; what is drawn of each, with the
+    opening as the only layer of the anchor."""
     case.registry["fab_anchors"]["small"]["layers"] = layers
     for name in ("pillar_35", "pillar_other"):      # the methods on this anchor
         case.registry["methods"][name]["fab_params"].update(fab_params)
-    for (ref, _), (_, shapes) in case.drawn.items():
-        if ref == "U1":
-            del shapes[PAD], shapes[MARK]
-            yield shapes
+    for shapes in drawn_of_u1(case):
+        del shapes[PAD], shapes[MARK]
+    return drawn_of_u1(case)
 
 
 @pytest.mark.parametrize("enclosure, size", [(3.0, 41), (0, 35)])
 def test_a_layer_of_any_name_has_the_size_the_method_states(case, capsys, enclosure,
                                                             size):
-    drawn = list(anchor(case, {"passiv": "9/35", "ring": "600/7"},
-                        ring_enclosure_um=enclosure))
+    drawn = anchor(case, {"passiv": "9/35", "ring": "600/7"},
+                   ring_enclosure_um=enclosure)
     code, lines, _ = case.check(capsys)
     assert (code, len(lines)) == (1, len(drawn))
     assert "has no shape on layer 600/7 (ring)" in lines[0]
@@ -449,20 +453,41 @@ def test_a_layer_of_any_name_has_the_size_the_method_states(case, capsys, enclos
 
 
 def test_an_anchor_with_the_opening_alone(case, capsys):
-    list(anchor(case, {"passiv": "9/35"}))
+    anchor(case, {"passiv": "9/35"})
     assert case.check(capsys) == (0, [], "")
+
+
+@pytest.mark.parametrize("ring_first", [False, True])
+@pytest.mark.parametrize("on, enclosure, wrong, right", [
+    (PAD, 1.0, 37, 50),         # less than the pad on the same layer
+    (PAD, 9.0, 50, 53),         # more than the pad
+    (OPENING, 0, 30, 35),
+    (BODY, 0, 35, 44)])         # less than the pillar's body
+def test_parts_on_one_layer_are_drawn_as_the_widest(case, capsys, ring_first, on,
+                                                    enclosure, wrong, right):
+    anchors = case.registry["fab_anchors"]["small"]
+    ring, others = {"ring": "%d/%d" % on}, anchors["layers"]
+    anchors["layers"] = {**ring, **others} if ring_first else {**others, **ring}
+    for name in ("pillar_35", "pillar_other"):
+        case.registry["methods"][name]["fab_params"]["ring_enclosure_um"] = enclosure
+    for size, expected in ((wrong, 1), (right, 0)):
+        for shapes in drawn_of_u1(case):
+            shapes[on] = size
+        code, lines, _ = case.check(capsys)
+        assert (code, len(lines)) == (expected, expected * len(drawn_of_u1(case)))
 
 
 @pytest.mark.parametrize("name, layer", [("dfpad", PAD), ("recog", MARK)])
 def test_a_stated_enclosure_goes_before_the_one_of_the_pad_metal(case, capsys, name,
                                                                  layer):
-    case.registry["methods"]["pillar_35"]["fab_params"][name + "_enclosure_um"] = 4.0
+    enclosure = 4.0
+    case.registry["methods"]["pillar_35"]["fab_params"][
+        name + "_enclosure_um"] = enclosure
     code, lines, _ = case.check(capsys)
     assert code == 1 and set(words(lines)) == {
         "SIZE [U1 %s]" % pin for ref, pin in PLACES if ref == "U1"}
-    for (ref, _), (_, shapes) in case.drawn.items():
-        if ref == "U1":
-            shapes[layer] = 43
+    for shapes in drawn_of_u1(case):
+        shapes[layer] = 35 + 2 * enclosure
     assert case.check(capsys) == (0, [], "")
 
 
@@ -472,9 +497,12 @@ def test_a_stated_enclosure_goes_before_the_one_of_the_pad_metal(case, capsys, n
      "ring of the method bump_60. Add fab_params.ring_enclosure_um to this method: how "
      "far the layer reaches beyond the opening on each side, in um."),
     (lambda c: without(c, "methods", "bump_60", "fab_params", "tm2_enclosure_um"),
-     "the methods registry {at}/methods.json gives no size for the fab_anchors layer "
-     "dfpad of the method bump_60. Add fab_params.tm2_enclosure_um to this method: how "
-     "far the layer reaches beyond the opening on each side, in um."),
+     "the methods registry {at}/methods.json gives no fab_params.tm2_enclosure_um for "
+     "the method bump_60."),
+    (lambda c: c.registry["methods"]["bump_60"]["fab_params"].update(
+        tm2_enclosure_um=0), "the methods registry {at}/methods.json gives "
+     "fab_params.tm2_enclosure_um = 0 for the method bump_60. It must be a size "
+     "above zero, in um."),
     (lambda c: c.registry["methods"]["bump_60"]["fab_params"].update(
         dfpad_enclosure_um=-1), "the methods registry {at}/methods.json gives "
      "fab_params.dfpad_enclosure_um = -1 for the method bump_60. It must be zero or "
