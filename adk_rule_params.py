@@ -195,6 +195,11 @@ def read_assembly_rules(path: Union[str, Path], *,
             raise AssemblyRulesError(
                 f"{path} does not state {name}. An interposer's own file is used whole, and no "
                 f"value is taken from the ADK in its place. Add {name}.")
+    texts = {"description": data.get("description", ""),
+             **{f"rule_descriptions/{name}": text for name, text in described.items()}}
+    for where, text in texts.items():
+        if not isinstance(text, str):
+            raise AssemblyRulesError(f"{path}: {where} is {json.dumps(text)}. It must be a text.")
     return {name: float(value) for name, value in rules.items()}
 
 
@@ -212,8 +217,9 @@ def _check_form(path, version, on_warn: Optional[Callable[[str], None]]) -> None
             f'the present form is "{known}".')
     stated, own = ([int(part) for part in text.split(".")[:2]] for text in (version, known))
     if stated[0] != own[0]:
+        what = "Use a newer ADK." if stated > own else f"Bring the file to the form {known}."
         raise AssemblyRulesError(
-            f"{path}: version {version} is of another major than {known}, the form this ADK reads.")
+            f"{path} has version {version}, and this ADK reads the form {known}. {what}")
     if stated > own and on_warn is not None:
         on_warn(f"{path}: version {version!r} is newer than the supported {known!r} (same major "
                 f"{own[0]}); reading it as {known!r}; anything in it that this version does not "

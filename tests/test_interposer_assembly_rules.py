@@ -17,8 +17,10 @@ from pathlib import Path
 import klayout.db as kdb
 import pytest
 
-from adk_rule_params import (GUARD_LINES, NO_FILE_GIVEN, AssemblyRulesError, check_assembly_rules,
-                             has_guard_line, load_rule_params, read_assembly_rules)
+import adk_rule_params
+from adk_rule_params import (GUARD_LINES, NO_FILE_GIVEN, SUPPORTED_ASSEMBLY_RULES_VERSION,
+                             AssemblyRulesError, check_assembly_rules, has_guard_line,
+                             load_rule_params, read_assembly_rules)
 from conftest import _write_manifest
 from run_drc import EXIT_ENGINE, get_rules_with_violations
 
@@ -48,55 +50,42 @@ def _adapter(tmp_path, first=GUARD_LINES[0] + "\n", more=""):
 
 
 # --- the file ----------------------------------------------------------------- #
-NUMBER = " It must be a number larger than 0."
-WRONG = {
-    "invented rule": ({"rules": {**STATED, "ASM_h": 1.0}},
-                      "states the rule ASM_h, which this tool does not know, so it could not be "
-                      "checked. Nothing was run. It knows ASM_b, ASM_e and ASM_g. Correct the "
-                      "name, or use a newer version of the tool."),
-    "invented rule described": ({"rule_descriptions": {"ASM_h": "x"}}, "states the rule ASM_h,"),
-    "unknown key": ({"by_method": {}},
-                    "has the key by_method, which this tool does not know. Nothing was run. The "
-                    "file may have description, version, rules and rule_descriptions."),
-    "no distance": ({"rules": {"ASM_e": 1.0}},
-                    "does not state ASM_b. An interposer's own file is used whole, and no value "
-                    "is taken from the ADK in its place. Add ASM_b."),
-    "no area": ({"rules": {"ASM_b": 1.0}}, "does not state ASM_e."),
-    "no rules": ({"rules": None}, "has no object rules."),
-    "zero": ({"rules": {**STATED, "ASM_b": 0}}, "states ASM_b as 0." + NUMBER),
-    "zero area": ({"rules": {**STATED, "ASM_e": 0}}, "states ASM_e as 0." + NUMBER),
-    "negative": ({"rules": {**STATED, "ASM_g": -1.5}}, "states ASM_g as -1.5." + NUMBER),
-    "text": ({"rules": {**STATED, "ASM_b": "120"}}, 'states ASM_b as "120".' + NUMBER),
-    "true": ({"rules": {**STATED, "ASM_b": True}}, "states ASM_b as true." + NUMBER),
-    "NaN": ({"rules": {**STATED, "ASM_b": float("nan")}}, "states ASM_b as NaN." + NUMBER),
-    "Infinity": ({"rules": {**STATED, "ASM_b": float("inf")}},
-                 "states ASM_b as Infinity." + NUMBER),
-    "another major": ({"version": "1.0"}, "version 1.0 is of another major than 0.3"),
-    "no version": ({"version": None}, "version null is not a version."),
-}
+CASES = json.loads((ADK_ROOT / "tests" / "fixtures" / "assembly_rules_cases.json").read_text())
 
 
-@pytest.mark.parametrize("case", WRONG)
-def test_a_file_that_cannot_be_used_is_refused(tmp_path, case):
-    change, words = WRONG[case]
-    path = _file(tmp_path, **change)
+def test_the_cases_are_of_the_form_this_reader_reads():
+    assert CASES["form"] == SUPPORTED_ASSEMBLY_RULES_VERSION
+
+
+@pytest.mark.parametrize("case", CASES["cases"], ids=[case["name"] for case in CASES["cases"]])
+def test_a_file_is_read_or_refused_as_every_reader_does(tmp_path, case):
+    """chiplet-spec's cases. Whether the interposer has wire-bond pads is known only to the
+    deck, so a file without their distance is read here, and
+    test_the_pad_distance_is_asked_for_only_with_pads holds the refusal to the case's words."""
+    path = tmp_path / "assembly_rules.json"
+    path.write_text(case["text"])
+    seen = []
+    if "values" in case or "wire_bond_pads" in case:
+        values = case.get("values", {key: STATED[key] for key in ("ASM_b", "ASM_e")})
+        assert read_assembly_rules(path, on_warn=seen.append) == values
+    else:
+        with pytest.raises(AssemblyRulesError) as caught:
+            read_assembly_rules(path, on_warn=seen.append)
+        assert str(path) in str(caught.value)
+        if case["refused"] is not None:
+            assert str(caught.value) == f"{path}{case['refused']}"
+    assert seen == ([f"{path}: {case['warned']}"] if "warned" in case else [])
+
+
+@pytest.mark.parametrize("own, version, words", [
+    ("0.3", "1.0", "has version 1.0, and this ADK reads the form 0.3. Use a newer ADK."),
+    ("1.2", "0.3", "has version 0.3, and this ADK reads the form 1.2. Bring the file to the form 1.2.")])
+def test_another_major_says_what_to_do(tmp_path, monkeypatch, own, version, words):
+    monkeypatch.setattr(adk_rule_params, "SUPPORTED_ASSEMBLY_RULES_VERSION", own)
+    path = _file(tmp_path, version=version)
     with pytest.raises(AssemblyRulesError) as caught:
         read_assembly_rules(path)
-    assert str(caught.value).startswith(str(path)) and words in str(caught.value)
-
-
-def test_a_file_is_read_as_it_stands(tmp_path):
-    assert read_assembly_rules(_file(tmp_path)) == STATED
-    without = {key: STATED[key] for key in ("ASM_b", "ASM_e")}
-    assert read_assembly_rules(_file(tmp_path, without)) == without
-
-
-def test_a_newer_form_is_read_and_said(tmp_path):
-    seen = []
-    path = _file(tmp_path, version="0.4")
-    assert read_assembly_rules(path, on_warn=seen.append) == STATED
-    assert seen == [f"{path}: version '0.4' is newer than the supported '0.3' (same major 0); "
-                    "reading it as '0.3'; anything in it that this version does not know is refused"]
+    assert str(caught.value) == f"{path} {words}"
 
 
 def test_a_file_that_is_not_there_is_refused(tmp_path):
@@ -271,8 +260,9 @@ def test_the_pad_distance_is_asked_for_only_with_pads(check, tmp_path):
     assert (code, found) == (0, set()), printed
     code, printed, _ = check(_file(tmp_path, without), _adapter(tmp_path, more=PADS), pad=160)
     assert code == EXIT_ENGINE
-    assert (f"{tmp_path / 'assembly_rules.json'} does not state ASM_g. An interposer's own file is "
-            "used whole, and no value is taken from the ADK in its place. Add ASM_g.") in printed
+    (words,) = [case["refused"] for case in CASES["cases"]
+                if case.get("wire_bond_pads") and "refused" in case]
+    assert f"{tmp_path / 'assembly_rules.json'}{words}" in printed
     near = _file(tmp_path, {**STATED, "ASM_g": 150.0})
     code, printed, found = check(near, _adapter(tmp_path, more=PADS), pad=160)
     assert (code, found) == (0, set()), printed

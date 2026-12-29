@@ -51,6 +51,7 @@ guard-allow = [
     "CHANGELOG.md",
     "vendor/README.md",
     "tests/fixtures/adapter_id_cases.PROVENANCE.txt",
+    "tests/fixtures/assembly_rules_cases.PROVENANCE.txt",
     "tests/test_chiplet2dbx.py",
     "tests/test_chiplet_pads.py",
     "tests/test_config_consistency.py",

@@ -1,0 +1,212 @@
+{
+ "_comment": [
+  "What every reader of an interposer's own assembly rules file does with it: the form is schemas/rule_params.schema.json.",
+  "'text' is the file as written. 'values': it is read, with these rules. 'refused': it is refused; the message is the file's path followed by these words, or, where this is null, the tool's own words, which name the path. 'warned': the warning after the path.",
+  "'wire_bond_pads' says whether the interposer has such pads, where the case depends on it.",
+  "Each tool that reads the file runs these cases on a copy of this file, byte for byte. Add or change cases here."
+ ],
+ "form": "0.3",
+ "cases": [
+  {
+   "name": "as stated",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "values": {
+    "ASM_b": 120.0,
+    "ASM_e": 10000.0,
+    "ASM_g": 200.0
+   }
+  },
+  {
+   "name": "with a description",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}, \"description\": \"Invented.\"}",
+   "values": {
+    "ASM_b": 120.0,
+    "ASM_e": 10000.0,
+    "ASM_g": 200.0
+   }
+  },
+  {
+   "name": "without descriptions",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}}",
+   "values": {
+    "ASM_b": 120.0,
+    "ASM_e": 10000.0,
+    "ASM_g": 200.0
+   }
+  },
+  {
+   "name": "whole numbers",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120, \"ASM_e\": 10000, \"ASM_g\": 200}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "values": {
+    "ASM_b": 120.0,
+    "ASM_e": 10000.0,
+    "ASM_g": 200.0
+   }
+  },
+  {
+   "name": "a third number in the version",
+   "text": "{\"version\": \"0.3.1\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "values": {
+    "ASM_b": 120.0,
+    "ASM_e": 10000.0,
+    "ASM_g": 200.0
+   }
+  },
+  {
+   "name": "a newer minor",
+   "text": "{\"version\": \"0.4\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "warned": "version '0.4' is newer than the supported '0.3' (same major 0); reading it as '0.3'; anything in it that this version does not know is refused",
+   "values": {
+    "ASM_b": 120.0,
+    "ASM_e": 10000.0,
+    "ASM_g": 200.0
+   }
+  },
+  {
+   "name": "no pad distance, no wire-bond pads",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "wire_bond_pads": false,
+   "values": {
+    "ASM_b": 120.0,
+    "ASM_e": 10000.0
+   }
+  },
+  {
+   "name": "no pad distance, wire-bond pads",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "wire_bond_pads": true,
+   "refused": " does not state ASM_g. An interposer's own file is used whole, and no value is taken from the ADK in its place. Add ASM_g."
+  },
+  {
+   "name": "no distance",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "refused": " does not state ASM_b. An interposer's own file is used whole, and no value is taken from the ADK in its place. Add ASM_b."
+  },
+  {
+   "name": "no area",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "refused": " does not state ASM_e. An interposer's own file is used whole, and no value is taken from the ADK in its place. Add ASM_e."
+  },
+  {
+   "name": "an invented rule",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0, \"ASM_h\": 1.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "refused": " states the rule ASM_h, which this tool does not know, so it could not be checked. Nothing was run. It knows ASM_b, ASM_e and ASM_g. Correct the name, or use a newer version of the tool."
+  },
+  {
+   "name": "an invented rule in a newer minor",
+   "text": "{\"version\": \"0.4\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0, \"ASM_h\": 1.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "warned": "version '0.4' is newer than the supported '0.3' (same major 0); reading it as '0.3'; anything in it that this version does not know is refused",
+   "refused": " states the rule ASM_h, which this tool does not know, so it could not be checked. Nothing was run. It knows ASM_b, ASM_e and ASM_g. Correct the name, or use a newer version of the tool."
+  },
+  {
+   "name": "an invented rule described",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\", \"ASM_h\": \"x\"}}",
+   "refused": " states the rule ASM_h, which this tool does not know, so it could not be checked. Nothing was run. It knows ASM_b, ASM_e and ASM_g. Correct the name, or use a newer version of the tool."
+  },
+  {
+   "name": "an unknown key",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}, \"by_method\": {}}",
+   "refused": " has the key by_method, which this tool does not know. Nothing was run. The file may have description, version, rules and rule_descriptions."
+  },
+  {
+   "name": "zero",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "refused": " states ASM_b as 0. It must be a number larger than 0."
+  },
+  {
+   "name": "zero area",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "refused": " states ASM_e as 0. It must be a number larger than 0."
+  },
+  {
+   "name": "below zero",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": -1.5}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "refused": " states ASM_g as -1.5. It must be a number larger than 0."
+  },
+  {
+   "name": "a number in quotes",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": \"120\", \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "refused": " states ASM_b as \"120\". It must be a number larger than 0."
+  },
+  {
+   "name": "true",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": true, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "refused": " states ASM_b as true. It must be a number larger than 0."
+  },
+  {
+   "name": "null",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": null, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "refused": " states ASM_b as null. It must be a number larger than 0."
+  },
+  {
+   "name": "NaN",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": NaN}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "refused": " states ASM_g as NaN. It must be a number larger than 0."
+  },
+  {
+   "name": "Infinity",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": Infinity, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "refused": " states ASM_e as Infinity. It must be a number larger than 0."
+  },
+  {
+   "name": "larger than a float",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 1e999, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "refused": " states ASM_b as Infinity. It must be a number larger than 0."
+  },
+  {
+   "name": "no rules",
+   "text": "{\"version\": \"0.3\", \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "refused": " has no object rules."
+  },
+  {
+   "name": "rules a list",
+   "text": "{\"version\": \"0.3\", \"rules\": [], \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "refused": " has no object rules."
+  },
+  {
+   "name": "descriptions a list",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": [\"ASM_b\"]}",
+   "refused": null
+  },
+  {
+   "name": "a description that is no text",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}, \"description\": 1}",
+   "refused": null
+  },
+  {
+   "name": "a rule's description that is no text",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": 1}}",
+   "refused": null
+  },
+  {
+   "name": "no version",
+   "text": "{\"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "refused": null
+  },
+  {
+   "name": "a version that is a number",
+   "text": "{\"version\": 0.3, \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "refused": null
+  },
+  {
+   "name": "a version without a minor",
+   "text": "{\"version\": \"0\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "refused": null
+  },
+  {
+   "name": "another major",
+   "text": "{\"version\": \"1.0\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "refused": null
+  },
+  {
+   "name": "no object",
+   "text": "[]",
+   "refused": " is not a JSON object."
+  },
+  {
+   "name": "no JSON",
+   "text": "{",
+   "refused": null
+  }
+ ]
+}
