@@ -32,8 +32,11 @@ CLI flags:
   provenance comment. Resolved the same way. Omit for interposer-only
   output, which is byte-identical to before this axis existed.
 - `--out <path>`: write the section to a file instead of stdout.
-- `--rule-params <path>`: use an alternate `rule_params.json`
-  (default: `../config/rule_params.json`).
+- `--rule-params <path>`: use another copy of the ADK's own `rule_params.json`
+  (default: `../config/rule_params.json`). An adapter's overrides replace its values.
+- `--assembly-rules <path>`: use the file of an interposer that states its own
+  distances. It is used whole, so an adapter that sets a value is refused. Not
+  together with `--rule-params`.
 
 ## Importing into another generator
 

@@ -2,24 +2,46 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://heterogenic-chip-design-project/adk/config/schema/rule_params.schema.json",
     "title": "ADK rule parameter registry",
+    "description": "The assembly rules: the ADK's own file, and the file a technology package names in assembly_rules, which is used whole in its place. The rules and the keys are closed: a tool refuses what it does not know in a package's file, because a rule nobody checks is worse than a run that does not start. A rule added here is one a tool must obey, so a package that states it needs requires_reader (docs/VERSION_POLICY.md of chiplet-spec).",
     "type": "object",
+    "additionalProperties": false,
     "required": ["version", "rules"],
     "properties": {
         "description": { "type": "string" },
-        "version": { "type": "string" },
+        "version": {
+            "type": "string",
+            "description": "The version of the form of this file. The present form is 0.3. A kit writes the form its file has, not the ADK's release, and gives its own edition in technology.json. The form changes only when a key or a rule name is added, removed or changes its meaning."
+        },
         "rules": {
             "type": "object",
-            "patternProperties": {
-                "^[A-Z][A-Za-z0-9_]*(?![\\s\\S])": { "type": "number" }
-            },
-            "additionalProperties": false
+            "additionalProperties": false,
+            "required": ["ASM_b", "ASM_e"],
+            "properties": {
+                "ASM_b": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "Smallest distance between two dies, edge to edge, in um."
+                },
+                "ASM_e": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "Smallest die area, in um^2."
+                },
+                "ASM_g": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "Smallest distance from a die to a wire-bond pad of the interposer, edge to edge, in um. Needed when the interposer has such pads."
+                }
+            }
         },
         "rule_descriptions": {
             "type": "object",
-            "patternProperties": {
-                "^[A-Z][A-Za-z0-9_]*(?![\\s\\S])": { "type": "string" }
-            },
-            "additionalProperties": false
+            "additionalProperties": false,
+            "properties": {
+                "ASM_b": { "type": "string" },
+                "ASM_e": { "type": "string" },
+                "ASM_g": { "type": "string" }
+            }
         }
     }
 }

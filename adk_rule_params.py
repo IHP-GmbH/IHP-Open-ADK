@@ -9,6 +9,11 @@ Ruby, so the parsers read one literal form, above any other code, and refuse
 every other line that names a rule table rather than skip it
 (:class:`UnreadOverrideError`).
 
+An interposer can state its own values in a file of the same form, which its
+technology package names. Such a file is used whole in place of the ADK's
+(:func:`check_assembly_rules`), and its adapter begins with a line that stops
+every check started without it (:data:`GUARD_LINES`).
+
 Standard library only, and it imports nothing from the ADK, so a consumer can
 load it by file from a pinned ADK root
 (``importlib.util.spec_from_file_location``) and run that tree's code without
@@ -20,19 +25,45 @@ from __future__ import annotations
 import json
 import math
 import re
+import sys
 from pathlib import Path
-from typing import Dict, List, Tuple, Union
+from typing import Callable, Dict, List, Optional, Tuple, Union
 
 __all__ = [
     "RULE_PARAMS_RELPATH",
+    "SUPPORTED_ASSEMBLY_RULES_VERSION",
+    "GUARD_LINES",
+    "NO_FILE_GIVEN",
+    "AssemblyRulesError",
     "UnreadOverrideError",
+    "check_assembly_rules",
+    "has_guard_line",
     "load_rule_params",
     "parse_adapter_overrides",
     "parse_interconnect_overrides",
+    "read_assembly_rules",
+    "refuse_without_assembly_rules",
     "read_rule_table",
 ]
 
 RULE_PARAMS_RELPATH = Path("config") / "rule_params.json"
+RULE_PARAMS_SCHEMA = Path(__file__).resolve().parent / "config" / "schema" / "rule_params.schema.json"
+
+#: The form of an interposer's own assembly rules file this ADK reads. It is not the
+#: ADK's release, nor the number of config/rule_params.json.
+SUPPORTED_ASSEMBLY_RULES_VERSION = "0.3"
+
+#: What an interposer with its own values says when a check was started without them.
+NO_FILE_GIVEN = (
+    "This kit states its own distances between dies, and this check was started without "
+    "them. Give the kit's file with --assembly-rules. If this ADK does not know that "
+    "option, use a newer ADK.")
+
+#: The first line of code of such an interposer's adapter, in every form this ADK has
+#: published, the present one first. A form is never taken out: adapters carry it.
+GUARD_LINES = (
+    f'raise "{NO_FILE_GIVEN}" unless defined?(kit_assembly_rules) && kit_assembly_rules',
+)
 
 
 _TABLES = ("drc_rules", "interconnect_rules")
@@ -111,6 +142,130 @@ class UnreadOverrideError(ValueError):
             f"literal `{table}['NAME'] = NUMBER` per name, above any other "
             f"code, so the value the deck applies is unknown on:{shown}"
         )
+
+
+class AssemblyRulesError(ValueError):
+    """An interposer's own assembly rules file, or the adapter given with it, cannot be
+    used. The message is the whole explanation."""
+
+
+def read_assembly_rules(path: Union[str, Path], *,
+                        on_warn: Optional[Callable[[str], None]] = None) -> Dict[str, float]:
+    """Return the rules an interposer states in the file at ``path``.
+
+    The file has the form of config/rule_params.json and is used whole, so what is not
+    known in it is refused, and so is a missing rule. The names come from the schema.
+    ``ASM_g`` may be missing here; the check asks for it when the interposer has
+    wire-bond pads.
+    """
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        reason = getattr(exc, "strerror", None) or exc
+        raise AssemblyRulesError(
+            f"The assembly rules file {path} cannot be read: {reason}. No other values were "
+            "used in its place. Check the path given to --assembly-rules.") from exc
+    if not isinstance(data, dict):
+        raise AssemblyRulesError(f"{path} is not a JSON object.")
+    schema = json.loads(RULE_PARAMS_SCHEMA.read_text(encoding="utf-8"))
+    table = schema["properties"]["rules"]
+    _check_form(path, data.get("version"), on_warn)
+    for key in sorted(set(data) - set(schema["properties"])):
+        raise AssemblyRulesError(
+            f"{path} has the key {key}, which this tool does not know. Nothing was run. The "
+            f"file may have {_listed(schema['properties'])}.")
+    rules, described = data.get("rules"), data.get("rule_descriptions", {})
+    if not isinstance(rules, dict):
+        raise AssemblyRulesError(f"{path} has no object rules.")
+    if not isinstance(described, dict):
+        raise AssemblyRulesError(f"{path} has rule_descriptions that are not an object.")
+    for name in sorted((set(rules) | set(described)) - set(table["properties"])):
+        raise AssemblyRulesError(
+            f"{path} states the rule {name}, which this tool does not know, so it could not be "
+            f"checked. Nothing was run. It knows {_listed(table['properties'])}. Correct the "
+            "name, or use a newer version of the tool.")
+    for name, value in sorted(rules.items()):
+        # NaN compares false with every number, and true is an int to Python.
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not (
+                0 < value <= sys.float_info.max):
+            raise AssemblyRulesError(
+                f"{path} states {name} as {json.dumps(value)}. It must be a number larger than 0.")
+    for name in table["required"]:
+        if name not in rules:
+            raise AssemblyRulesError(
+                f"{path} does not state {name}. An interposer's own file is used whole, and no "
+                f"value is taken from the ADK in its place. Add {name}.")
+    return {name: float(value) for name, value in rules.items()}
+
+
+def _listed(names) -> str:
+    *most, last = names
+    return f"{', '.join(most)} and {last}"
+
+
+def _check_form(path, version, on_warn: Optional[Callable[[str], None]]) -> None:
+    """Refuse another major of the file's form; say it when the minor is higher."""
+    known = SUPPORTED_ASSEMBLY_RULES_VERSION
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+(\.[0-9]+)?", version):
+        raise AssemblyRulesError(
+            f'{path}: version {json.dumps(version)} is not a version. Write it as "MAJOR.MINOR"; '
+            f'the present form is "{known}".')
+    stated, own = ([int(part) for part in text.split(".")[:2]] for text in (version, known))
+    if stated[0] != own[0]:
+        raise AssemblyRulesError(
+            f"{path}: version {version} is of another major than {known}, the form this ADK reads.")
+    if stated > own and on_warn is not None:
+        on_warn(f"{path}: version {version!r} is newer than the supported {known!r} (same major "
+                f"{own[0]}); reading it as {known!r}; anything in it that this version does not "
+                "know is refused")
+
+
+def _adapter_lines(path: Union[str, Path]) -> List[str]:
+    """The lines of an adapter, stripped, so a file with Windows line ends reads the same.
+    A comment in another encoding does not stop the reading."""
+    with Path(path).open(encoding="utf-8", errors="replace", newline="") as f:
+        return [line.strip(_RUBY_SPACE) for line in f.read().split("\n")]
+
+
+def has_guard_line(adapter_path: Union[str, Path]) -> bool:
+    """Whether the first line of code of an interposer adapter is the one that stops a
+    check started without the interposer's own values."""
+    code = (line for line in _adapter_lines(adapter_path) if line and not line.startswith("#"))
+    return next(code, None) in GUARD_LINES
+
+
+def refuse_without_assembly_rules(interposer_adapter: Union[str, Path]) -> None:
+    """Refuse the adapter of an interposer with its own values when no file of them was
+    given. The adapter's line says the same to a deck that is started in another way."""
+    if has_guard_line(interposer_adapter):
+        raise AssemblyRulesError(NO_FILE_GIVEN)
+
+
+def check_assembly_rules(path: Union[str, Path],
+                         interposer_adapter: Optional[Union[str, Path]] = None,
+                         interconnect_adapter: Optional[Union[str, Path]] = None, *,
+                         on_warn: Optional[Callable[[str], None]] = None) -> Dict[str, float]:
+    """Return the rules an interposer states in the file at ``path``, once the adapters used
+    with it are held to it: the interposer adapter begins with the guard line, and neither
+    adapter names the table of rule values, whose entries would replace those of the file. A
+    comment counts too, as in :func:`parse_adapter_overrides`."""
+    rules = read_assembly_rules(path, on_warn=on_warn)
+    if interposer_adapter is not None and not has_guard_line(interposer_adapter):
+        raise AssemblyRulesError(
+            f"The interposer adapter {interposer_adapter} does not start with the line that "
+            f"belongs to a kit with its own distances, so {path} was not used and nothing was "
+            "checked. If this is the kit's own adapter, make this its first line of code: "
+            f"{GUARD_LINES[0]}\nIf the file belongs to another kit, give that kit's adapter.")
+    for kind, adapter in (("interposer", interposer_adapter),
+                          ("interconnect", interconnect_adapter)):
+        for number, line in enumerate(_adapter_lines(adapter) if adapter else (), 1):
+            if re.search(r"\bdrc_rules\b", line):
+                raise AssemblyRulesError(
+                    f"The {kind} adapter {adapter} names drc_rules in line {number}, and the "
+                    f"interposer states its own values in {path}. A line of an adapter would "
+                    "replace one of them, so nothing was checked. Take the line out, and set the "
+                    "value in the file.")
+    return rules
 
 
 def read_rule_table(path: Union[str, Path]) -> Dict[str, float]:

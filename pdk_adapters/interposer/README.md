@@ -95,6 +95,34 @@ the generator is invoked with `--interposer-adapter <id>`. Placement and
 packaging tools that read `config/rule_params.json` directly do not see an
 override, and may refuse an adapter that overrides a rule they place by.
 
+## An interposer with its own distances
+
+An interposer whose technology package names a file in `assembly_rules` states
+its rule values there, for the check, the placement and the router alike. Its
+adapter sets none of them. The file has the form of `config/rule_params.json`:
+
+```json
+{
+  "version": "0.3",
+  "rules": {"ASM_b": 120.0, "ASM_e": 10000.0, "ASM_g": 200.0}
+}
+```
+
+It is used whole: `ASM_b` and `ASM_e` must be there, `ASM_g` too when the adapter
+declares wire-bond pads, and no value is taken from the ADK. Give it with
+`--assembly-rules` to `run_drc.py` and to `generate_assembly_dru.py`.
+
+The first line of code of the adapter is this one, unchanged. Only blank lines and
+comments may stand above it:
+
+```ruby
+raise "This kit states its own distances between dies, and this check was started without them. Give the kit's file with --assembly-rules. If this ADK does not know that option, use a newer ADK." unless defined?(kit_assembly_rules) && kit_assembly_rules
+```
+
+Without the file, the line stops the check, in an older ADK too, so these dies are
+never judged by the ADK's own distances. With the file, an adapter that does not
+begin with it is refused: the file would then belong to another interposer.
+
 ## What adapters must NOT do
 
 - Declare rules. Rules belong exclusively to the ADK deck.

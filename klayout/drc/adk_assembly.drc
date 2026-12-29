@@ -61,18 +61,30 @@ rule_params_json = File.join(config_dir, 'rule_params.json')
 raise "ADK config missing: #{layers_json}"      unless File.exist?(layers_json)
 raise "ADK config missing: #{rule_params_json}" unless File.exist?(rule_params_json)
 
+# An interposer with rule values of its own gives them in a file of the same form, used
+# whole in place of the ADK's: -rd assembly_rules=<path>, set by run_drc.py, which has
+# checked the file and both adapters (adk_rule_params.py). The adapter of such an
+# interposer reads this variable in its first line and stops when it is nil, so its name
+# is part of what the ADK promises an adapter.
+kit_assembly_rules = $assembly_rules.to_s.empty? ? nil : $assembly_rules
+
 adk_layers = JSON.parse(File.read(layers_json))['layers']
-adk_rules  = JSON.parse(File.read(rule_params_json))['rules']
+adk_rules  = JSON.parse(File.read(kit_assembly_rules || rule_params_json))['rules']
 logger.info("Loaded ADK layer registry from #{layers_json}")
-logger.info("Loaded ADK rule parameters from #{rule_params_json}")
+if kit_assembly_rules
+  logger.info("Loaded the interposer's own rule values from #{kit_assembly_rules}")
+else
+  logger.info("Loaded ADK rule parameters from #{rule_params_json}")
+end
 
 # The adapters set the values of their own process in `drc_rules`. It starts
 # empty, so that a value an adapter sets to the ADK's number counts as set too;
-# reading one that nobody set gives the ADK's number, and the run says so.
+# reading one that nobody set gives the ADK's number, or the interposer's where it has
+# a file of its own, and the run says so.
 drc_rules = Hash.new { |_, key| adk_rules[key] }
-adk_number_texts = {}
-name_adk_number = lambda do |key, rule_text|
-  adk_number_texts[key] = rule_text unless drc_rules.key?(key)
+file_number_texts = {}
+name_file_number = lambda do |key, rule_text|
+  file_number_texts[key] = rule_text unless drc_rules.key?(key)
 end
 
 #------------------------------------------------------------------------------
@@ -278,13 +290,17 @@ unless interconnect_adapter || ixn_methods
   end
 end
 
-adk_number_texts.each do |key, rule_text|
-  logger.info("#{rule_text}. This is the ADK's own number: interposer adapter " \
-              "#{$adapter.inspect} does not set #{key}.")
+file_number_texts.each do |key, rule_text|
+  if kit_assembly_rules
+    logger.info("#{rule_text}. The interposer states this number in #{kit_assembly_rules}.")
+  else
+    logger.info("#{rule_text}. This is the ADK's own number: interposer adapter " \
+                "#{$adapter.inspect} does not set #{key}.")
+  end
 end
-unless adk_number_texts.empty?
+unless file_number_texts.empty? || kit_assembly_rules
   logger.info('If your process needs another number, set it in the adapter, one line for each: ' \
-              "drc_rules['#{adk_number_texts.keys.first}'] = <number>.")
+              "drc_rules['#{file_number_texts.keys.first}'] = <number>.")
 end
 
 logger.info('ADK assembly DRC complete')

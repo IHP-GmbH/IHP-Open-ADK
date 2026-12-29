@@ -31,6 +31,11 @@ if str(_ADK_ROOT) not in sys.path:
     sys.path.insert(0, str(_ADK_ROOT))
 
 import adk_registry  # noqa: E402
+from adk_rule_params import (  # noqa: E402
+    AssemblyRulesError,
+    check_assembly_rules,
+    refuse_without_assembly_rules,
+)
 
 # Exit codes of this runner. 0 and 1 are verdicts, and only for a run that
 # reached the deck, ran it to completion and came back with a valid report:
@@ -453,12 +458,18 @@ def run_assembly_drc(layout_path: str, adapter_path: str, topcell: str,
                      legacy_exchange0: bool = False,
                      interconnect_adapter_path: Optional[str] = None,
                      interconnect_methods_path: Optional[Path] = None,
-                     *, unvetted_ok: bool = False) -> Path:
+                     *, assembly_rules_path: Optional[Path] = None,
+                     unvetted_ok: bool = False) -> Path:
     """Run the ADK assembly DRC wrapper via klayout -b.
 
     Chiplet boundaries come from the producer's boundary manifest
     (``manifest_path``) unless ``legacy_exchange0`` is set, in which case the
     deck reads the historical exchange0 fab layer from the GDS.
+
+    ``assembly_rules_path`` names the file of an interposer that states its own rule
+    values. It is held to its form, and both adapters to it, before the deck starts;
+    the deck itself does not repeat this (:class:`AssemblyRulesError`). Without it, the
+    adapter of such an interposer is refused, and no report is written.
 
     ``adapter_path`` (and ``interconnect_adapter_path``) name Ruby the deck
     ``eval``s, so this function will only run a deck the registry produced. The
@@ -488,6 +499,12 @@ def run_assembly_drc(layout_path: str, adapter_path: str, topcell: str,
         for entry in left_out.values():
             _name_left_out(entry)
 
+    if assembly_rules_path is None:
+        refuse_without_assembly_rules(adapter_path)
+    else:
+        check_assembly_rules(assembly_rules_path, adapter_path, interconnect_adapter_path,
+                             on_warn=logging.warning)
+
     drc_script = str(_ADK_ROOT / "klayout" / "drc" / "adk_assembly.drc")
     layout_stem = Path(layout_path).stem
     if report_path is None:
@@ -514,6 +531,8 @@ def run_assembly_drc(layout_path: str, adapter_path: str, topcell: str,
         cmd += ["-rd", f"interconnect_adapter={interconnect_adapter_path}"]
     if interconnect_methods_path is not None:
         cmd += ["-rd", f"interconnect_methods={interconnect_methods_path}"]
+    if assembly_rules_path is not None:
+        cmd += ["-rd", f"assembly_rules={assembly_rules_path}"]
 
     logging.info(
         f"Running assembly DRC on {Path(layout_path).name} "
@@ -610,6 +629,13 @@ Examples:
              "runs on the attachment pads under ITS dies' boundaries, plus a "
              "conservative cross-method spacing check. Requires the boundary "
              "manifest. Without it the IXN axis stays assembly-global.",
+    )
+    parser.add_argument(
+        "--assembly-rules", type=str, default=None, metavar="FILE",
+        help="The file with the distances between dies that the interposer states "
+             "itself; its technology package names it in assembly_rules. Used whole in "
+             "place of the ADK's config/rule_params.json. Needed for an interposer that "
+             "has one, and refused with the adapter of another.",
     )
     parser.add_argument(
         "--topcell", type=str, default=None,
@@ -718,7 +744,12 @@ def main():
             legacy_exchange0=args.legacy_exchange0,
             interconnect_adapter_path=interconnect_adapter_path,
             interconnect_methods_path=interconnect_methods_path,
+            assembly_rules_path=(
+                None if args.assembly_rules is None else Path(args.assembly_rules).absolute()),
         )
+    except AssemblyRulesError as e:
+        logging.error("%s", e)
+        return 1
     except adk_registry.RegistryError as e:
         # run_assembly_drc's vetted-adapter guard fired. In the CLI this cannot
         # happen (adapter_path came from resolve_adapter above); it is here so a

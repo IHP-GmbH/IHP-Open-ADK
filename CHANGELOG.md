@@ -5,6 +5,24 @@ the number of the latest entry with a number. The `version` keys in
 `config/*.json` are the number of those four files: they are equal to each
 other, and move when one of the files changes.
 
+## Unreleased
+
+An interposer can state its own distances between dies. No existing adapter or
+layout is checked differently.
+
+- `run_drc.py` and `generate_assembly_dru.py` take `--assembly-rules FILE`: the
+  file with `ASM_b`, `ASM_e` and `ASM_g` that the interposer's technology package
+  names. It is used whole in place of `config/rule_params.json`, and the DRC names
+  it beside each number at its end. A rule or key that this ADK does not know, a
+  missing rule, and a value that is not a number larger than 0 are refused before
+  anything runs. `ASM_g` may be missing when the interposer has no wire-bond pads.
+- The adapter of such an interposer begins with one line that stops every check
+  started without the file, older ADKs included. With the file, an adapter without
+  that line is refused, and so is a `drc_rules` line in either adapter. See
+  `pdk_adapters/interposer/README.md`.
+- `config/schema/rule_params.schema.json` is closed: it names the three rules and
+  the four keys of the file, and asks for `ASM_b` and `ASM_e`.
+
 ## 0.4.0
 
 Three assembly rules see more than they did: a layout with dies that share an

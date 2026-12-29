@@ -4,7 +4,8 @@ ADK KiCad assembly DRU generator.
 
 Reads adk/config/rule_params.json for defaults, optionally merges per-interposer
 numeric overrides parsed from an adapter .drc file, and renders the assembly
-DRU section to stdout or to a file.
+DRU section to stdout or to a file. For an interposer that states its own values,
+--assembly-rules names its file, which is used whole in their place.
 
 Scope: the only KLayout rule with a clean KiCad DRU mapping is ASM.b
 (courtyard_clearance between die footprints). ASM.a is covered by KiCad's
@@ -37,12 +38,15 @@ if str(ADK_ROOT) not in sys.path:
 import adk_registry  # noqa: E402
 from adk_rule_params import (  # noqa: E402
     RULE_PARAMS_RELPATH,
+    check_assembly_rules,
     parse_adapter_overrides,
     parse_interconnect_overrides,
     read_rule_table,
+    refuse_without_assembly_rules,
 )
 
 RULE_PARAMS_JSON = ADK_ROOT / RULE_PARAMS_RELPATH
+OWN_RULES_SOURCE = f"adk/{RULE_PARAMS_RELPATH.as_posix()}"
 INTERCONNECT_JSON = ADK_ROOT / "config" / "interconnect.json"
 TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
 TEMPLATE_NAME = "assembly_rules.dru.jinja"
@@ -133,7 +137,8 @@ def render_assembly_rules(rules: Dict[str, float],
                           adapter_name: Optional[str] = None,
                           template_dir: Optional[Path] = None,
                           interconnect_rules: Optional[Dict[str, float]] = None,
-                          interconnect_adapter_name: Optional[str] = None) -> str:
+                          interconnect_adapter_name: Optional[str] = None,
+                          rules_source: str = OWN_RULES_SOURCE) -> str:
     """Render the assembly DRU section.
 
     Returns a string suitable for writing to a .kicad_dru file or appending
@@ -142,7 +147,8 @@ def render_assembly_rules(rules: Dict[str, float],
     The interconnect_* arguments are appended (kwargs with defaults) so existing
     importers are unaffected. With no interconnect adapter the rendered
     output is byte-identical to before this axis existed: the interconnect block
-    is template-guarded on ``interconnect_adapter_name``.
+    is template-guarded on ``interconnect_adapter_name``. ``rules_source`` names the
+    file the values come from.
     """
     env = jinja2.Environment(
         loader=jinja2.FileSystemLoader(str(template_dir or TEMPLATE_DIR)),
@@ -156,6 +162,7 @@ def render_assembly_rules(rules: Dict[str, float],
         adapter_name=adapter_name,
         interconnect_rules=interconnect_rules or {},
         interconnect_adapter_name=interconnect_adapter_name,
+        rules_source=rules_source, own_rules_source=OWN_RULES_SOURCE,
     )
 
 
@@ -192,10 +199,17 @@ The output is a section for a project's .kicad_dru, which starts with a
         "--out", default=None,
         help="Output path for the section. If omitted, write to stdout.",
     )
-    parser.add_argument(
+    values = parser.add_mutually_exclusive_group()
+    values.add_argument(
         "--rule-params", default=None,
-        help="Alternate rule_params.json path "
-             "(default: adk/config/rule_params.json).",
+        help="Another copy of the ADK's own rule_params.json "
+             "(default: adk/config/rule_params.json). An adapter's values replace its.",
+    )
+    values.add_argument(
+        "--assembly-rules", default=None, metavar="FILE",
+        help="The file with the distances between dies that the interposer states "
+             "itself; its technology package names it in assembly_rules. Used whole, "
+             "so an adapter that sets a value is refused.",
     )
     return parser.parse_args()
 
@@ -206,14 +220,23 @@ def main():
     try:
         rule_params_path = (Path(args.rule_params).resolve()
                             if args.rule_params else RULE_PARAMS_JSON)
-        rules = load_defaults(rule_params_path)
-
-        adapter_name = None
-        if args.interposer_adapter:
-            adapter_path = resolve_adapter_path(args.interposer_adapter)
-            _apply_overrides(rules, parse_adapter_overrides(adapter_path),
-                             adapter_path, "Interposer")
-            adapter_name = adapter_path.stem
+        adapter_path = (resolve_adapter_path(args.interposer_adapter)
+                        if args.interposer_adapter else None)
+        ixn_adapter_path = (resolve_interconnect_adapter_path(args.interconnect_adapter)
+                            if args.interconnect_adapter else None)
+        adapter_name = adapter_path.stem if adapter_path else None
+        source = {}
+        if args.assembly_rules is not None:
+            rules = check_assembly_rules(
+                args.assembly_rules, adapter_path, ixn_adapter_path,
+                on_warn=lambda text: print(f"warning: {text}", file=sys.stderr))
+            source["rules_source"] = args.assembly_rules
+        else:
+            rules = load_defaults(rule_params_path)
+            if adapter_path:
+                refuse_without_assembly_rules(adapter_path)
+                _apply_overrides(rules, parse_adapter_overrides(adapter_path),
+                                 adapter_path, "Interposer")
 
         # The adapter's own numbers, none added: config/interconnect.json only
         # says which names exist. They are forwarded for the documented
@@ -222,8 +245,7 @@ def main():
         # adapter NAME appears, as a provenance comment.
         interconnect_rules = {}
         interconnect_adapter_name = None
-        if args.interconnect_adapter:
-            ixn_adapter_path = resolve_interconnect_adapter_path(args.interconnect_adapter)
+        if ixn_adapter_path:
             interconnect_rules = parse_interconnect_overrides(ixn_adapter_path)
             _apply_overrides(load_interconnect_defaults(), interconnect_rules,
                              ixn_adapter_path, "Interconnect")
@@ -232,7 +254,7 @@ def main():
         rendered = render_assembly_rules(
             rules, adapter_name=adapter_name,
             interconnect_rules=interconnect_rules,
-            interconnect_adapter_name=interconnect_adapter_name,
+            interconnect_adapter_name=interconnect_adapter_name, **source,
         )
 
         if args.out:

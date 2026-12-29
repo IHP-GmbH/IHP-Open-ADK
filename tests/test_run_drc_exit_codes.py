@@ -84,6 +84,7 @@ def _prepare_main(monkeypatch, tmp_path):
         interposer_adapter="test_interposer",
         interconnect_adapter=None,
         interconnect_methods=None,
+        assembly_rules=None,
         list_adapters=False,
         topcell="TOP",
         run_dir=str(tmp_path / "run"),

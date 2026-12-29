@@ -12,7 +12,8 @@ manifest migration; see `config/layers.json` (marked LEGACY).
 ## DRC deck
 
 - `drc/adk_assembly.drc`: top-level wrapper. Interposer-agnostic. It loads the
-  shared registries (`config/layers.json` and `config/rule_params.json`), reads
+  shared registries (`config/layers.json` and `config/rule_params.json`, or the
+  interposer's own file in place of the second, `-rd assembly_rules=<path>`), reads
   the boundary manifest passed as `-rd manifest=<path>` (required unless `legacy_exchange0` is set), and selects
   a required interposer adapter (`-rd adapter=<path>`) plus an optional
   interconnect adapter and per-method interconnect file. It validates that the
@@ -86,6 +87,9 @@ Flags:
   registry file that names it, then exit. Needs no other flag.
 - `--interconnect-methods`: optional `<gds-stem>.ixn_methods.json`; scopes the
   IXN checks per method. Requires the boundary manifest.
+- `--assembly-rules`: the file with the distances between dies that the interposer
+  states itself, used whole in place of `config/rule_params.json`. See
+  [An interposer with its own distances](../pdk_adapters/interposer/README.md#an-interposer-with-its-own-distances).
 - `--manifest`: boundary manifest sidecar; auto-discovered as
   `<gds-stem>.boundaries.json` next to `--path` if omitted. Its schema
   (`adk-boundary-manifest`) and version (`1.0.0`) are validated before the deck

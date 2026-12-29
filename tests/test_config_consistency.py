@@ -64,8 +64,8 @@ def test_config_obeys_its_schema(config, schema):
 # ---------------------------------------------------------------------------
 # Semantic controls. Four schemas under config/schema/ (boundary_manifest,
 # interconnect, layers, rule_params) are vendored from chiplet-spec and equal
-# its schemas at the commit vendor/README.md names; they are unchanged since
-# reader 1.5.0. Two semantics changed on the way
+# its schemas. The first three are unchanged since reader 1.5.0, rule_params since
+# 1.48.0, which names its rules instead of a pattern. Two semantics changed on the way
 # from the previous copies and this file proves both are live HERE, not only in
 # the reference: every key/name pattern ends in (?![\s\S]) instead of $, so a
 # value or key with a trailing line break is refused (with $, Python's regex
@@ -109,9 +109,6 @@ def _weakened(node):
     ("interconnect.schema.json",
      {"version": "1.0.0", "rules": {"IXN_spacing": 40.0}},
      {"version": "1.0.0", "rules": {"IXN_spacing\n": 40.0}}),
-    ("rule_params.schema.json",
-     {"version": "1.0.0", "rules": {"ASM_b": 10.0}},
-     {"version": "1.0.0", "rules": {"ASM_b\n": 10.0}}),
     ("layers.schema.json",
      {"version": "1.0.0", "layers": {"metal1": {"gds_layer": 8, "gds_datatype": 0}}},
      {"version": "1.0.0", "layers": {"metal1\n": {"gds_layer": 8, "gds_datatype": 0}}}),
