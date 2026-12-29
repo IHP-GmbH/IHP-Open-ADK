@@ -643,20 +643,18 @@ def test_strict_admits_it_once_the_die_box_is_there_control(tmp_path):
 # T6. The third outcome, and that it is not a warning.
 # ---------------------------------------------------------------------------
 
-_BLOCK_JSONSCHEMA = textwrap.dedent("""
-    import sys
-    class Blocker:
-        def find_module(self, name, path=None):
-            return self if name == "jsonschema" or name.startswith("jsonschema.") else None
-        def load_module(self, name):
-            raise ImportError("blocked for this process: " + name)
-        def find_spec(self, name, path=None, target=None):
-            if name == "jsonschema" or name.startswith("jsonschema."):
-                raise ImportError("blocked for this process: " + name)
-            return None
-    sys.meta_path.insert(0, Blocker())
-    sys.modules.pop("jsonschema", None)
-""")
+def _block(package):
+    """Code that makes ``package`` impossible to import in the process it runs in."""
+    return textwrap.dedent("""
+        import sys
+        class Blocker:
+            def find_spec(self, name, path=None, target=None):
+                if name.partition(".")[0] == {package!r}:
+                    raise ImportError("blocked for this process: " + name)
+                return None
+        sys.meta_path.insert(0, Blocker())
+        sys.modules.pop({package!r}, None)
+    """).format(package=package)
 
 
 def _run_cli(args, *, prelude=""):
@@ -674,6 +672,30 @@ def _write_chiplet(path, assembly):
     return Path(path)
 
 
+def test_a_missing_reader_is_undecidable_and_says_where_it_is(tmp_path):
+    """We publish the package in no index, so its name is no way to get it."""
+    blocked = _run_cli(["--chiplet", str(tmp_path / "a.chiplet"), "--profile", "strict"],
+                       prelude=_block("chiplet_format_io"))
+    assert blocked.returncode == 2, blocked.stdout + blocked.stderr
+    assert ("chiplet_format_io is not installed, so strict admission cannot ask the "
+            "contract anything; install it from the folder reference/python of the "
+            "chiplet-system-spec repository, with its extra strict" in blocked.stderr)
+
+
+def test_a_reader_without_the_contract_is_undecidable_and_says_where_a_newer_one_is(tmp_path):
+    """A reader from before the die output contract, first on the path."""
+    old = tmp_path / "old" / "chiplet_format_io" / "__init__.py"
+    old.parent.mkdir(parents=True)
+    old.write_text("")
+    answer = _run_cli(["--chiplet", str(tmp_path / "a.chiplet"), "--profile", "strict"],
+                      prelude="import sys; sys.path.insert(0, %r)\n" % str(tmp_path / "old"))
+    assert answer.returncode == 2, answer.stdout + answer.stderr
+    assert ("the installed chiplet_format_io at %s has no die_contract module, so it "
+            "predates the die output contract; install a newer one from the folder "
+            "reference/python of the chiplet-system-spec repository, with its extra "
+            "strict" % old.resolve() in answer.stderr)
+
+
 @needs_strict
 def test_missing_jsonschema_is_undecidable_and_never_a_warning(tmp_path):
     contract = make_bundle(tmp_path)
@@ -681,9 +703,11 @@ def test_missing_jsonschema_is_undecidable_and_never_a_warning(tmp_path):
                          assembly_of(make_component(tmp_path, contract)))
 
     blocked = _run_cli(["--chiplet", str(doc), "--profile", "strict"],
-                       prelude=_BLOCK_JSONSCHEMA)
+                       prelude=_block("jsonschema"))
     assert blocked.returncode == 2, blocked.stdout + blocked.stderr
-    assert "jsonschema" in blocked.stderr
+    assert ("jsonschema is not installed and strict admission validates against the "
+            "shipped schema; install jsonschema 4 or newer in this environment"
+            in blocked.stderr)
     # The failure mode this test exists for: a profile that degrades to a note.
     assert "WARNING" not in blocked.stdout and "WARNING" not in blocked.stderr
 
