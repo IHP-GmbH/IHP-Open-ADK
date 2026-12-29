@@ -96,9 +96,15 @@ def get_rules_with_violations(results_database: Union[str, Path]) -> Set[str]:
     return violating_rules
 
 
-# The description the deck gives a rule it did not check (8_1_assembly.drc):
+# The description the deck gives a rule it did not check (8_1_assembly.drc and
+# adk_assembly.drc):
 # "<rule> : not applicable: <reason>", over a category with no item.
 NOT_APPLICABLE = " : not applicable: "
+# Rules the deck does not have, so its report has no category for them.
+NO_RULE_YET = {
+    "ASM.h": "this check does not read the interposer's outline, so a chiplet "
+             "over its edge is not found",
+}
 
 
 def get_rules_not_checked(results_database: Union[str, Path]) -> Dict[str, str]:
@@ -547,7 +553,8 @@ def check_drc_results(report_path: Path) -> Set[str]:
         logging.info("=" * 70)
 
     # A rule the deck did not apply is neither passed nor failed: list it apart.
-    for rule, reason in sorted(get_rules_not_checked(report_path).items()):
+    not_checked = {**NO_RULE_YET, **get_rules_not_checked(report_path)}
+    for rule, reason in sorted(not_checked.items()):
         logging.info("ADK DRC not checked: %s (%s)", rule, reason)
 
     logging.info(f"Report: {report_path}")
@@ -586,8 +593,8 @@ Examples:
         help="Optional interconnect adapter: a registry id (see "
              "docs/adapter_contract.md); resolved through the ADK registry "
              "only. A path is refused. Adds the bump-to-bump pitch/spacing "
-             "axis (IXN rules). Omit for interposer-only checking (identical "
-             "to before this axis existed).",
+             "axis (IXN rules). Without it, and without a per-method file, "
+             "bump spacing and pitch are not checked, and the report says so.",
     )
     parser.add_argument(
         "--list-adapters", action="store_true",

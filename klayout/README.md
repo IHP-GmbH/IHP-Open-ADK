@@ -12,12 +12,13 @@ manifest migration; see `config/layers.json` (marked LEGACY).
 ## DRC deck
 
 - `drc/adk_assembly.drc`: top-level wrapper. Interposer-agnostic. It loads the
-  shared registries (`config/layers.json`, `config/rule_params.json`, and the
-  optional `config/interconnect.json`), reads the boundary manifest passed as
-  `-rd manifest=<path>` (required unless `legacy_exchange0` is set), and selects
+  shared registries (`config/layers.json` and `config/rule_params.json`), reads
+  the boundary manifest passed as `-rd manifest=<path>` (required unless `legacy_exchange0` is set), and selects
   a required interposer adapter (`-rd adapter=<path>`) plus an optional
   interconnect adapter and per-method interconnect file. It validates that the
-  adapter declares every required abstract input, then concatenates the rule
+  adapter declares every required abstract input and that no number of the
+  adapters or the per-method file is left out, misspelled, zero where it may not
+  be, negative or not a number, then concatenates the rule
   decks and runs them in a single `eval` so all locals are shared. See
   `docs/adapter_contract.md`.
 - `drc/rule_decks/layers_def.drc`: builds the single abstract layer
@@ -49,14 +50,16 @@ manifest migration; see `config/layers.json` (marked LEGACY).
   `IXN.b.unclaimed` / `IXN.e.unclaimed` plus a named-vs-unclaimed spacing check
   `IXN.x.<method>.unclaimed` (both need the adapter's numbers). Without an
   adapter those unclaimed pads are reported as `IXN.unassociated`, since no
-  rule can be verified for them.
+  rule can be verified for them. With neither an adapter nor a per-method file,
+  `IXN.b` and `IXN.e` are written as not applicable, like `ASM.g` above.
 
 ## Runner
 
 `drc/run_drc.py` drives the deck through `klayout -b`, resolving adapters,
 auto-discovering the boundary manifest, and reporting pass/fail. Required inputs
 are validated fail-loud before the deck runs, so an assembly with no boundary
-source never passes vacuously.
+source never passes vacuously. After the result it lists the rules that were not
+checked, among them `ASM.h`: no rule yet finds a die over the interposer's edge.
 
     python klayout/drc/run_drc.py --path design.gds --interposer-adapter intm4tm2
 
