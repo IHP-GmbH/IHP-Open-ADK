@@ -202,8 +202,9 @@ def load_admission():
     except ImportError as exc:
         raise AdmissionUnavailable(
             "the installed chiplet_format_io at %s has no die_contract module, so "
-            "it predates the die output contract; install a release that ships it"
-            % resolved
+            "it predates the die output contract; install a newer one from the "
+            "folder reference/python of the chiplet-system-spec repository, with "
+            "its extra strict" % resolved
         ) from exc
 
     submodule = Path(getattr(die_contract, "__file__", "") or "").resolve()

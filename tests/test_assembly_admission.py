@@ -682,6 +682,20 @@ def test_a_missing_reader_is_undecidable_and_says_where_it_is(tmp_path):
             "chiplet-system-spec repository, with its extra strict" in blocked.stderr)
 
 
+def test_a_reader_without_the_contract_is_undecidable_and_says_where_a_newer_one_is(tmp_path):
+    """A reader from before the die output contract, first on the path."""
+    old = tmp_path / "old" / "chiplet_format_io" / "__init__.py"
+    old.parent.mkdir(parents=True)
+    old.write_text("")
+    answer = _run_cli(["--chiplet", str(tmp_path / "a.chiplet"), "--profile", "strict"],
+                      prelude="import sys; sys.path.insert(0, %r)\n" % str(tmp_path / "old"))
+    assert answer.returncode == 2, answer.stdout + answer.stderr
+    assert ("the installed chiplet_format_io at %s has no die_contract module, so it "
+            "predates the die output contract; install a newer one from the folder "
+            "reference/python of the chiplet-system-spec repository, with its extra "
+            "strict" % old.resolve() in answer.stderr)
+
+
 @needs_strict
 def test_missing_jsonschema_is_undecidable_and_never_a_warning(tmp_path):
     contract = make_bundle(tmp_path)
