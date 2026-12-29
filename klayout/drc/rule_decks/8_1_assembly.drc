@@ -22,15 +22,16 @@ asm_a = chiplet_boundary.merged(2)
 asm_a.output('ASM.a', 'ASM.a : Chiplet boundaries must not overlap')
 asm_a.forget
 
-# Rule ASM.b -- minimum chiplet-to-chiplet spacing. `space` reads two dies that
-# share an edge as one merged polygon and finds nothing, so each outline is also
-# compared with the others on its own. The 2 dbu close the gap that rounding to
-# the grid leaves between two turned dies; `raw.space` still misses some of
-# those. Dies that overlap are ASM.a's.
+# Rule ASM.b -- minimum chiplet-to-chiplet spacing. `isolated` measures between
+# outlines only; `space` would also report a slot in one die's own outline. It
+# reads two dies that share an edge as one merged polygon and finds nothing, so
+# each outline is also compared with the others on its own. The 2 dbu close the
+# gap that rounding to the grid leaves between two turned dies; a check of the
+# unmerged outlines still misses some of those. Dies that overlap are ASM.a's.
 logger.info('ADK: ASM.b')
 asm_b_value = drc_rules['ASM_b'].to_f
 asm_b_message = "ASM.b : Min. chiplet-to-chiplet spacing is #{asm_b_value} um"
-asm_b = chiplet_boundary.space(asm_b_value.um, euclidian)
+asm_b = chiplet_boundary.isolated(asm_b_value.um, euclidian)
 asm_b.output('ASM.b', asm_b_message)
 asm_b.forget
 outlines = chiplet_boundary.data.each.map { |outline| RBA::Region.new(outline) }

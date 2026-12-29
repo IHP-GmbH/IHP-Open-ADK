@@ -110,6 +110,47 @@ def test_asm_b_from_overlap_to_the_limit(test_adapter, tmp_path, second, expecte
     assert _violations(gds, test_adapter, tmp_path / "run", legacy=legacy) == expected
 
 
+def _emit_outlines(gds, outlines):
+    """One die for each outline, given in nm."""
+    _emit(gds, boundary_boxes=[(i, 0, i + 0.5, 0.5) for i in range(len(outlines))],
+          pad_boxes=[])
+    sidecar = gds.with_suffix(".boundaries.json")
+    manifest = json.loads(sidecar.read_text())
+    for record, outline in zip(manifest["boundaries"], outlines):
+        record["polygon_dbu"] = [list(point) for point in outline]
+    sidecar.write_text(json.dumps(manifest))
+
+
+def _box(x1, y1, x2, y2):
+    return [(x1, y1), (x1, y2), (x2, y2), (x2, y1)]
+
+
+# A die of 1000 x 1000 um with a slot of 100 um in its upper edge.
+SLOTTED = [(0, 0), (0, 1000000), (400000, 1000000), (400000, 600000),
+           (500000, 600000), (500000, 1000000), (1000000, 1000000), (1000000, 0)]
+# The same outline with an opening of 800 um, wide enough for another die.
+WIDE_SLOT = [(0, 0), (0, 1000000), (100000, 1000000), (100000, 300000),
+             (900000, 300000), (900000, 1000000), (1000000, 1000000), (1000000, 0)]
+
+
+@pytest.mark.parametrize("outlines, expected", [
+    ([SLOTTED], set()),
+    ([SLOTTED, _box(1200000, 0, 1700000, 500000)], set()),
+    ([SLOTTED, _box(1199999, 0, 1699999, 500000)], {"ASM.b"}),
+    ([WIDE_SLOT, _box(250000, 450000, 750000, 950000)], {"ASM.b"}),
+    # They share the edge at x = 1000 below y = 200 and are 100 um apart above.
+    ([_box(0, 0, 1000000, 1000000),
+      [(1000000, 0), (1000000, 200000), (1100000, 200000), (1100000, 1000000),
+       (1600000, 1000000), (1600000, 0)]], {"ASM.b"}),
+], ids=["slot", "slot-at-the-limit", "slot-just-under", "die-in-the-slot",
+        "part-of-an-edge-and-near-above"])
+def test_asm_b_is_between_two_dies(test_adapter, tmp_path, outlines, expected):
+    """A narrow slot in one die's own outline is no distance between dies."""
+    gds = tmp_path / "outlines.gds"
+    _emit_outlines(gds, outlines)
+    assert _violations(gds, test_adapter, tmp_path / "run") == expected
+
+
 @pytest.mark.parametrize("one, other", [
     # Two dies side by side, turned together. Rounding to 1 nm leaves a fraction
     # of 1 nm between the first two; the second two share their edge exactly.
@@ -120,12 +161,7 @@ def test_asm_b_from_overlap_to_the_limit(test_adapter, tmp_path, second, expecte
 ], ids=["30-degrees", "45-degrees"])
 def test_turned_dies_that_touch_are_asm_b(test_adapter, tmp_path, one, other):
     gds = tmp_path / "turned.gds"
-    _emit(gds, boundary_boxes=[(0, 0, 1, 1), (2, 2, 3, 3)], pad_boxes=[])
-    sidecar = gds.with_suffix(".boundaries.json")
-    manifest = json.loads(sidecar.read_text())
-    for record, outline in zip(manifest["boundaries"], (one, other)):
-        record["polygon_dbu"] = [list(point) for point in outline]
-    sidecar.write_text(json.dumps(manifest))
+    _emit_outlines(gds, (one, other))
     assert _violations(gds, test_adapter, tmp_path / "run") == {"ASM.b"}
 
 
