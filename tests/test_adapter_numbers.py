@@ -234,8 +234,8 @@ def _own_number_lines(printed):
             if "the ADK's own number" in line]
 
 
-HINT = ("If your process needs another number, set it in the adapter, one line for "
-        "each: drc_rules['{}'] = <number>.")
+HINT = ("If your process needs another number, set it at the top of the adapter, one "
+        "line for each: drc_rules['{}'] = <number>.")
 
 
 @pytest.mark.parametrize("line, left_out", [

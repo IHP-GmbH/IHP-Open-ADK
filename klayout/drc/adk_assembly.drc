@@ -287,7 +287,7 @@ adk_number_texts.each do |key, rule_text|
               "#{$adapter.inspect} does not set #{key}.")
 end
 unless adk_number_texts.empty?
-  logger.info('If your process needs another number, set it in the adapter, one line for each: ' \
+  logger.info('If your process needs another number, set it at the top of the adapter, one line for each: ' \
               "drc_rules['#{adk_number_texts.keys.first}'] = <number>.")
 end
 

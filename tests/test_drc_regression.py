@@ -7,12 +7,15 @@ synthetic adapter at tests/fixtures/test_interposer_adapter.drc.
 """
 
 import json
+import math
 import os
+import random
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+import klayout.db as kdb
 import klayout.rdb as rdb
 import pytest
 
@@ -147,6 +150,14 @@ def test_asm_b_is_between_two_dies(test_adapter, tmp_path, outlines, expected):
     assert _violations(gds, test_adapter, tmp_path / "run") == expected
 
 
+def _asm_b_values(run_dir):
+    report = rdb.ReportDatabase("")
+    report.load(str(run_dir / "report.lyrdb"))
+    return [value for item in report.each_item()
+            if report.category_by_id(item.category_id()).name() == "ASM.b"
+            for value in item.each_value()]
+
+
 @pytest.mark.parametrize("outlines, others", [
     # They share the edge at x = 1000 below y = 200 and are 100 um apart above.
     ([_box(0, 0, 1000000, 1000000),
@@ -164,11 +175,8 @@ def test_asm_b_marks_a_gap_between_joined_dies(test_adapter, tmp_path, outlines,
     gds = tmp_path / "joined.gds"
     _emit_outlines(gds, outlines)
     assert _violations(gds, test_adapter, tmp_path / "run") == {"ASM.b"} | others
-    markers = rdb.ReportDatabase("")
-    markers.load(str(next((tmp_path / "run").rglob("*.lyrdb"))))
-    gaps = [value.edge_pair() for item in markers.each_item()
-            if markers.category_by_id(item.category_id()).name() == "ASM.b"
-            for value in item.each_value() if value.is_edge_pair()]
+    gaps = [value.edge_pair() for value in _asm_b_values(tmp_path / "run")
+            if value.is_edge_pair()]
     assert (1000.0, 1100.0) in {(gap.bbox().left, gap.bbox().right) for gap in gaps}
 
 
@@ -188,6 +196,61 @@ def test_turned_dies_that_touch_are_asm_b(test_adapter, tmp_path, one, other):
     gds = tmp_path / "turned.gds"
     _emit_outlines(gds, (one, other))
     assert _violations(gds, test_adapter, tmp_path / "run") == {"ASM.b"}
+
+
+def _distance(one, other):
+    """The distance between two outlines that do not overlap, without KLayout."""
+    def to_edge(p, a, b):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy)
+        t = max(0, min(1, t))
+        return math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
+
+    return min(to_edge(p, a, b)
+               for points, outline in ((one, other), (other, one))
+               for p in points for a, b in zip(outline, outline[1:] + outline[:1]))
+
+
+def _random_die(rng, at):
+    """A rectangle or an L, turned or not, near ``at``."""
+    w, h = rng.randint(100, 600), rng.randint(100, 600)
+    corners = [(0, 0), (0, h), (w, h), (w, 0)]
+    if rng.random() < 0.5:
+        a, b = rng.randint(20, w - 20), rng.randint(20, h - 20)
+        corners[2:3] = [(a, h), (a, b), (w, b)]
+    x, y = at[0] + rng.randint(0, 900), at[1] + rng.randint(0, 900)
+    turn = math.radians(rng.choice([0, 0, 0, 17, 30, 45]))
+    return [(round(1000 * (x + u * math.cos(turn) - v * math.sin(turn))),
+             round(1000 * (y + u * math.sin(turn) + v * math.cos(turn)))) for u, v in corners]
+
+
+def test_asm_b_agrees_with_a_distance_computed_without_klayout(test_adapter, tmp_path):
+    """40 pairs of random dies in one layout, each pair on a site of its own."""
+    limit, site = 200000, 5000
+    rng = random.Random(27)  # has pairs that a square or a projected distance gets wrong
+    outlines, too_near = [], set()
+    pairs = 0
+    while pairs < 40:
+        at = (site * (pairs % 8), site * (pairs // 8))
+        one, other = _random_die(rng, at), _random_die(rng, at)
+        regions = [kdb.Region(kdb.Polygon([kdb.Point(*p) for p in die])) for die in (one, other)]
+        distance = _distance(one, other)
+        if not (regions[0] & regions[1]).is_empty() or abs(distance - limit) < 2:
+            continue
+        if distance < limit:
+            too_near.add((pairs % 8, pairs // 8))
+        outlines += [one, other]
+        pairs += 1
+    assert 10 < len(too_near) < 30
+    gds = tmp_path / "pairs.gds"
+    _emit_outlines(gds, outlines)
+    _violations(gds, test_adapter, tmp_path / "run")
+    boxes = [(value.edge_pair() if value.is_edge_pair() else value.polygon()).bbox()
+             for value in _asm_b_values(tmp_path / "run")]
+    # A die reaches at most 850 um below its site.
+    marked = {(int((box.center().x + 1000) // site), int((box.center().y + 1000) // site))
+              for box in boxes}
+    assert marked == too_near
 
 
 def test_assembly_too_small_triggers_asm_e(fixture_layouts, test_adapter, tmp_path):
@@ -352,8 +415,6 @@ def test_asm_f_allows_abutting_outside_pad(test_adapter, tmp_path):
     edge with no area overlap (wholly outside). The deck uses overlapping()
     rather than interacting(); the old interacting() wrongly flagged this,
     contradicting the rule's own 'wholly outside is allowed' comment."""
-    import klayout.db as kdb
-
     def _um(v):
         return int(round(v * 1000))
 
