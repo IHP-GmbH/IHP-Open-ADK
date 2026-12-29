@@ -64,6 +64,25 @@ def registry_layer():
     mp.undo()
 
 
+def write_registry(path, adapters, **more):
+    """Write a registry file that gives these adapters an id."""
+    path.write_text(json.dumps({"schema": "adk-registry", "version": "1.0",
+                                "adapters": {name: str(deck) for name, deck in adapters.items()},
+                                **more}))
+    return path
+
+
+#: What an interconnect adapter has to state.
+BUMP_NUMBERS = {"IXN_spacing": 40.0, "IXN_pitch": 75.0, "IXN_pad_size": 35.0}
+
+
+def write_bump_adapter(path, numbers=BUMP_NUMBERS, more=""):
+    """Write an interconnect adapter that sets these numbers."""
+    path.write_text("".join(f"interconnect_rules['{key}'] = {value}\n"
+                            for key, value in numbers.items()) + more)
+    return path
+
+
 def _new_layout():
     ly = kdb.Layout()
     ly.dbu = 0.001  # 1 nm

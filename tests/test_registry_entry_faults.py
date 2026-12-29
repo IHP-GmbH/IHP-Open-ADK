@@ -8,7 +8,6 @@ run_assembly_drc keeps refusing a deck that no registry names: its list of
 allowed files is the last guard before an adapter is run as code.
 """
 
-import json
 import logging
 import os
 import shutil
@@ -19,6 +18,7 @@ from pathlib import Path
 import pytest
 
 import run_drc
+from conftest import write_registry
 from test_interconnect_axis import _build_close_pads_gds
 
 import adk_registry
@@ -39,8 +39,7 @@ def user_registry(monkeypatch, tmp_path):
 
     def write(content):
         if isinstance(content, dict):
-            content = json.dumps({"schema": "adk-registry", "version": "1.0",
-                                  "adapters": content}).encode()
+            return write_registry(path, content)
         path.write_bytes(content)
         return path
 

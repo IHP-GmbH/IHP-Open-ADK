@@ -19,7 +19,7 @@ import klayout.db as kdb
 import klayout.rdb as rdb
 import pytest
 
-from conftest import _emit
+from conftest import _emit, write_registry
 from run_drc import SUPPORTED_MANIFEST_VERSION, get_rules_with_violations
 
 ADK_ROOT = Path(__file__).resolve().parents[1]
@@ -287,11 +287,7 @@ def test_runner_aborts_when_adapter_missing_required_input(
     )
     layer_dir = tmp_path / "registry_layer"
     layer_dir.mkdir()
-    (layer_dir / "registry.json").write_text(json.dumps({
-        "schema": "adk-registry",
-        "version": "1.0",
-        "adapters": {"broken_test_adapter": str(bad_adapter)},
-    }))
+    write_registry(layer_dir / "registry.json", {"broken_test_adapter": bad_adapter})
     env = dict(os.environ, ADK_REGISTRY_DIR=str(layer_dir))
 
     report = tmp_path / "report.lyrdb"

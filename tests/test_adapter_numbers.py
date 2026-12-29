@@ -17,7 +17,7 @@ import klayout.db as kdb
 import pytest
 
 from adk_rule_params import load_rule_params
-from conftest import _write_manifest
+from conftest import ATTACHMENT_LAYER, _write_manifest, write_bump_adapter, write_registry
 from run_drc import EXIT_ENGINE, get_rules_with_violations
 
 ADK_ROOT = Path(__file__).resolve().parents[1]
@@ -30,7 +30,6 @@ pytestmark = [
         reason="klayout CLI not on PATH (runner shells `klayout -b`)"),
 ]
 
-ATTACHMENT_LAYER = (999, 0)  # must match test_interposer_adapter.drc
 TEST_ADAPTER = ADK_ROOT / "tests" / "fixtures" / "test_interposer_adapter.drc"
 OWN = {"IXN_spacing": "90.0", "IXN_pitch": "150.0", "IXN_pad_size": "60.0"}
 
@@ -60,15 +59,10 @@ def run(two_bumps, tmp_path, monkeypatch):
     def _run(numbers=None, method=None, interposer_line="", bump_line=""):
         interposer = tmp_path / "my_interposer.drc"
         interposer.write_text(f"{interposer_line}\n{TEST_ADAPTER.read_text()}")
-        bumps = tmp_path / "my_bumps.drc"
-        bumps.write_text("".join(
-            f"interconnect_rules['{key}'] = {value}\n"
-            for key, value in (numbers or {}).items()) + bump_line)
+        bumps = write_bump_adapter(tmp_path / "my_bumps.drc", numbers or {}, bump_line)
         layer = tmp_path / "config" / "adk-tools" / "registry.json"
         layer.parent.mkdir(parents=True)
-        layer.write_text(json.dumps({
-            "schema": "adk-registry", "version": "1.0",
-            "adapters": {"my_interposer": str(interposer), "my_bumps": str(bumps)}}))
+        write_registry(layer, {"my_interposer": interposer, "my_bumps": bumps})
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
         command = [sys.executable, str(RUNNER), "--path", str(two_bumps),
                    "--interposer-adapter", "my_interposer",
