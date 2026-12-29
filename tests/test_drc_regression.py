@@ -13,6 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import klayout.rdb as rdb
 import pytest
 
 from conftest import _emit
@@ -138,17 +139,37 @@ WIDE_SLOT = [(0, 0), (0, 1000000), (100000, 1000000), (100000, 300000),
     ([SLOTTED, _box(1200000, 0, 1700000, 500000)], set()),
     ([SLOTTED, _box(1199999, 0, 1699999, 500000)], {"ASM.b"}),
     ([WIDE_SLOT, _box(250000, 450000, 750000, 950000)], {"ASM.b"}),
-    # They share the edge at x = 1000 below y = 200 and are 100 um apart above.
-    ([_box(0, 0, 1000000, 1000000),
-      [(1000000, 0), (1000000, 200000), (1100000, 200000), (1100000, 1000000),
-       (1600000, 1000000), (1600000, 0)]], {"ASM.b"}),
-], ids=["slot", "slot-at-the-limit", "slot-just-under", "die-in-the-slot",
-        "part-of-an-edge-and-near-above"])
+], ids=["slot", "slot-at-the-limit", "slot-just-under", "die-in-the-slot"])
 def test_asm_b_is_between_two_dies(test_adapter, tmp_path, outlines, expected):
     """A narrow slot in one die's own outline is no distance between dies."""
     gds = tmp_path / "outlines.gds"
     _emit_outlines(gds, outlines)
     assert _violations(gds, test_adapter, tmp_path / "run") == expected
+
+
+@pytest.mark.parametrize("outlines, others", [
+    # They share the edge at x = 1000 below y = 200 and are 100 um apart above.
+    ([_box(0, 0, 1000000, 1000000),
+      [(1000000, 0), (1000000, 200000), (1100000, 200000), (1100000, 1000000),
+       (1600000, 1000000), (1600000, 0)]], set()),
+    # 100 um apart, and a third die lies over both.
+    ([_box(0, 0, 1000000, 1000000), _box(1100000, 0, 1600000, 1000000),
+      _box(900000, 0, 1200000, 200000)], {"ASM.a"}),
+    # The first shape again, but the two overlap below.
+    ([_box(0, 0, 1000000, 1000000),
+      [(900000, 0), (900000, 200000), (1100000, 200000), (1100000, 1000000),
+       (1600000, 1000000), (1600000, 0)]], {"ASM.a"}),
+], ids=["they-touch-below", "a-third-die-over-both", "they-overlap-below"])
+def test_asm_b_marks_a_gap_between_joined_dies(test_adapter, tmp_path, outlines, others):
+    gds = tmp_path / "joined.gds"
+    _emit_outlines(gds, outlines)
+    assert _violations(gds, test_adapter, tmp_path / "run") == {"ASM.b"} | others
+    markers = rdb.ReportDatabase("")
+    markers.load(str(next((tmp_path / "run").rglob("*.lyrdb"))))
+    gaps = [value.edge_pair() for item in markers.each_item()
+            if markers.category_by_id(item.category_id()).name() == "ASM.b"
+            for value in item.each_value() if value.is_edge_pair()]
+    assert (1000.0, 1100.0) in {(gap.bbox().left, gap.bbox().right) for gap in gaps}
 
 
 @pytest.mark.parametrize("one, other", [
@@ -158,7 +179,11 @@ def test_asm_b_is_between_two_dies(test_adapter, tmp_path, outlines, expected):
      [(1173878, 898933), (1098421, 1029628), (1250459, 1117407), (1325916, 986712)]),
     ([(0, 0), (141421, 141421), (0, 282843), (-141421, 141421)],
      [(141421, 141421), (282843, 282843), (141422, 424264), (0, 282843)]),
-], ids=["30-degrees", "45-degrees"])
+    # Rounding makes the edges cross by a fraction of 1 nm: neither an overlap
+    # nor a gap, and only the 2 dbu find it.
+    ([(521037, -210783), (482560, 120606), (952378, 175156), (990855, -156233)],
+     [(-89662, -660254), (-166690, 3163), (487379, 79106), (564407, -584311)]),
+], ids=["30-degrees", "45-degrees", "crossing-by-less-than-1nm"])
 def test_turned_dies_that_touch_are_asm_b(test_adapter, tmp_path, one, other):
     gds = tmp_path / "turned.gds"
     _emit_outlines(gds, (one, other))

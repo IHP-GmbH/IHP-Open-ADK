@@ -14,8 +14,8 @@ the words of three descriptions; no rule value changes.
 
 - `ASM.b` reports two dies that share an edge, turned dies too. It used to read
   them as one outline and found nothing; dies that meet at a corner were found.
-- `ASM.b` no longer reports a narrow slot or notch in the outline of one die. It
-  is a distance between two dies.
+- `ASM.b` measures each pair of dies. It no longer reports a narrow slot or notch
+  in the outline of one die.
 - `IXN.b` (also per method and `.unclaimed`) reports openings that touch or
   overlap. They reach the deck as one polygon, and it found nothing. A single
   opening that is longer than it is wide, has an inward corner, or is twice as
@@ -39,8 +39,9 @@ the words of three descriptions; no rule value changes.
   read as 0 or less, and the rule found nothing.
 - When no adapter sets `ASM_b`, `ASM_e` or `ASM_g`, the DRC says at its end which
   of these rules ran with the ADK's own number, and the number. Findings, report
-  and exit code stay. Inside an adapter, `drc_rules.key?` and `fetch` now see only
-  what an adapter has set; `drc_rules['ASM_b']` reads the ADK's number as before.
+  and exit code stay. Inside an adapter, `drc_rules['ASM_b']` reads the ADK's
+  number as before; every other way of reading the table (`key?`, `fetch`, `each`,
+  `transform_values!`, `merge!` with a block) now sees only what an adapter has set.
 - A run without an interconnect adapter and without a per-method file lists
   `IXN.b` and `IXN.e` as not checked, in the report and after the result.
   `run_drc.py` also says after every result that a die over the interposer's edge
