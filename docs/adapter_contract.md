@@ -106,19 +106,9 @@ looking like a path.
   `--interconnect-adapter ihp_cupillar`, and the other built-in ids all still
   work exactly as before.
 - Using an unregistered deck (a PDK author's work in progress, an operator's
-  local variant): **register it**, then name the id. Write a
-  `registry.json` next to it and point `ADK_REGISTRY_DIR` at that directory,
-  or add the entry to `$XDG_CONFIG_HOME/adk-tools/registry.json`:
-
-  ```json
-  {
-    "schema": "adk-registry",
-    "version": "1.0",
-    "adapters": { "my_interposer_wip": "/abs/path/to/my_interposer.drc" }
-  }
-  ```
-
-  then `--interposer-adapter my_interposer_wip`.
+  local variant): **register it**, then name the id, as
+  [An adapter outside this repository](../pdk_adapters/README.md#an-adapter-outside-this-repository)
+  shows.
 
 Registering is a deliberate, auditable act by the operator, in a location a
 project archive cannot write. Naming a path was neither.

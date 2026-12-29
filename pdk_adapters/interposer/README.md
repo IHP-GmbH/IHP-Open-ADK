@@ -87,7 +87,7 @@ or `or`) and an override below other code: the parser does not read Ruby,
 and code above an override can make it text, a branch, or part of a
 multiple assignment that stores nil.
 Overrides apply to both the KLayout deck and the KiCad DRU generator, provided
-the generator is invoked with `--interposer-adapter <name>`. Placement and
+the generator is invoked with `--interposer-adapter <id>`. Placement and
 packaging tools that read `config/rule_params.json` directly do not see an
 override, and may refuse an adapter that overrides a rule they place by.
 
@@ -105,33 +105,11 @@ Filename: `<basename>.drc`, where `<basename>` is the interposer's short name.
 An adapter is selected by its id, which a registry file maps to the `.drc`. The
 adapters of this repository are registered in `adk_registry.builtin.json` under
 their basename, so `--interposer-adapter intm4tm2` loads
-`pdk_adapters/interposer/intm4tm2.drc`. A path is refused, because the deck runs
-the adapter as code.
+`pdk_adapters/interposer/intm4tm2.drc`. A path is refused. For an adapter of your
+own, see [An adapter outside this repository](../README.md#an-adapter-outside-this-repository).
 
 The shipped adapter is `intm4tm2` (IHP 130-nm IntM4TM2 aluminum BEOL
 interposer).
-
-### An adapter outside this repository
-
-Give it an id in a registry file of your own,
-`~/.config/adk-tools/registry.json`:
-
-```json
-{
-  "schema": "adk-registry",
-  "version": "1.0",
-  "adapters": { "my_interposer": "/home/me/adapters/my_interposer.drc" }
-}
-```
-
-Then pass the id: `--interposer-adapter my_interposer`. An interconnect adapter
-goes into the same `adapters` table. To see every registered id with its file,
-run `python klayout/drc/run_drc.py --list-adapters`.
-
-If `XDG_CONFIG_HOME` is set, it takes the place of `~/.config`. To keep the
-registry file in another folder, name it `registry.json` and set
-`ADK_REGISTRY_DIR` to that folder. See
-[Registry layers](../../docs/adapter_contract.md#registry-layers).
 
 ## The interconnect axis (v0.2.0)
 

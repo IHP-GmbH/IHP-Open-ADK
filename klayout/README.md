@@ -74,9 +74,8 @@ Flags:
 
 - `--path` (required): input GDS/OAS file.
 - `--interposer-adapter` (required): the id of a registered interposer adapter,
-  such as `intm4tm2`. A path is refused. To use an adapter that lies outside
-  this repository, see
-  [An adapter outside this repository](../pdk_adapters/interposer/README.md#an-adapter-outside-this-repository).
+  such as `intm4tm2`. A path is refused. For an adapter of your own, see
+  [An adapter outside this repository](../pdk_adapters/README.md#an-adapter-outside-this-repository).
 - `--interconnect-adapter`: optional id of a registered interconnect adapter,
   such as `ihp_cupillar`; adds the bump-to-bump pitch/spacing axis (IXN rules).
   A path is refused here too.
