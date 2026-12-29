@@ -621,12 +621,12 @@ Examples:
     )
     parser.add_argument(
         "--threads", type=int, default=4,
-        help="Threads per KLayout invocation (default: 4).",
+        help="Accepted for older calls. It has no effect: the check always runs flat.",
     )
     parser.add_argument(
         "--run_mode", type=str, choices=["tiling", "deep", "flat"],
         default="tiling",
-        help="KLayout execution mode (default: tiling).",
+        help="Accepted for older calls. It has no effect: the check always runs flat.",
     )
     parser.add_argument(
         "--report", type=str, default=None,

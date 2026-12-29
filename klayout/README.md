@@ -95,8 +95,8 @@ Flags:
 - `--topcell`: top cell name (auto-detected if omitted).
 - `--run_dir`: output directory (default: timestamped subdir in cwd).
 - `--report`: explicit report path (overrides default naming).
-- `--threads`: threads per KLayout invocation (default: 4).
-- `--run_mode`: `tiling` (default), `deep`, or `flat`.
+- `--threads` and `--run_mode`: accepted for older calls. They have no effect: the
+  check always runs flat.
 
 ## Macros (boundary viewer)
 
