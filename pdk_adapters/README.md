@@ -71,13 +71,12 @@ and treat every chiplet alike through it.
 The assembled GDS can hold the layouts of the dies too, and a bare
 `polygons(...)` in an interposer adapter reads them with the rest. If a die may
 draw on the layers your attachment openings use, read those layers from the
-interposer alone: take the die cells named in the boundary manifest out of the
-source with `source.select`, as `klayout/drc/rule_decks/wire_bond_pads.drc`
-does. Otherwise a die's own pads are checked as attachment points.
+interposer alone: take the die cells of the boundary manifest out of the source
+with `source.select`. `klayout/drc/rule_decks/wire_bond_pads.drc` shows how,
+also for a record that names no cell. Otherwise a die's own pads are checked as
+attachment points.
 
 A chiplet-adapter mechanism will be designed only if a real consumer appears.
-See `docs/architecture.md` for the rationale and `docs/layer_registry.md` for
-the boundary's migration off the legacy `exchange0` fab layer.
 
 ## Contract
 

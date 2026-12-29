@@ -276,6 +276,20 @@ def test_a_bump_adapter_that_sets_a_rule_value_counts(run, tmp_path):
     assert _own_number_lines(printed) == _said(tmp_path, "ASM_e")
 
 
+@pytest.mark.parametrize("key", sorted(RULE_TEXTS))
+def test_a_rule_value_the_adk_does_not_state_stops_the_run(run, tmp_path, monkeypatch, key):
+    tree = tmp_path / "adk"
+    shutil.copytree(ADK_ROOT, tree, ignore=shutil.ignore_patterns(".git", "tests", "docs"))
+    table = tree / "config" / "rule_params.json"
+    data = json.loads(table.read_text())
+    del data["rules"][key]
+    table.write_text(json.dumps(data))
+    monkeypatch.setattr(sys.modules[__name__], "RUNNER", tree / "klayout" / "drc" / "run_drc.py")
+    code, printed = run(OWN)
+    assert code == 2, printed
+    assert f"ADK rule parameters have no '{key}'" in printed
+
+
 # --- what a run did not check ------------------------------------------------ #
 def test_without_a_bump_adapter_the_report_says_what_was_not_checked(run, tmp_path):
     code, printed = run()

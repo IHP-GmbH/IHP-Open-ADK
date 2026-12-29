@@ -21,7 +21,8 @@ end
 $stdout.sync = true
 
 #------------------------------------------------------------------------------
-# KLayout runtime defaults
+# KLayout runtime defaults. Nothing reads $run_mode or $threads; they stay for
+# callers that set them.
 #------------------------------------------------------------------------------
 $run_mode = 'tiling' if $run_mode.nil?
 $threads  = 4 if $threads.nil?
@@ -68,8 +69,11 @@ logger.info("Loaded ADK rule parameters from #{rule_params_json}")
 
 # The adapters set the values of their own process in `drc_rules`. It starts
 # empty, so that a value an adapter sets to the ADK's number counts as set too;
-# reading one that nobody set gives the ADK's number, and the run says so.
-drc_rules = Hash.new { |_, key| adk_rules[key] }
+# reading one that nobody set gives the ADK's number. Each rule that runs with
+# such a number is named at the end.
+drc_rules = Hash.new do |_, key|
+  adk_rules.fetch(key) { raise "ADK rule parameters have no '#{key}'" }
+end
 adk_number_texts = {}
 name_adk_number = lambda do |key, rule_text|
   adk_number_texts[key] = rule_text unless drc_rules.key?(key)
