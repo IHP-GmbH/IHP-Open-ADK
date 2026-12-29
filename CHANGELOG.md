@@ -30,11 +30,11 @@ the words of three descriptions; no rule value changes.
   wrote an adapter, look whether all three stand in it, and run its layouts
   again if one did not. The shipped adapters state all three.
 - The deck stops at a value nobody can use, and names the file that set it: a
-  bump number that is not larger than 0, in an adapter or a per-method file; a
-  `drc_rules` name that is no rule value, such as `ASM_B`; an `ASM_*` value that
-  is negative or not a number. A misspelled name was ignored and the ADK's own
-  value used. An unusable `IXN_spacing` or `ASM_*` was read as 0 or less, and
-  the rule found nothing.
+  bump number that is not a number larger than 0, in an adapter or a per-method
+  file (`'90'` in quotes was accepted, write `90`); a name that is no rule value,
+  such as `ASM_B` or `IXN_Spacing`; an `ASM_*` value that is negative or not a
+  number. A misspelled name was ignored. An unusable `IXN_spacing` or `ASM_*` was
+  read as 0 or less, and the rule found nothing.
 - A run without an interconnect adapter and without a per-method file lists
   `IXN.b` and `IXN.e` as not checked, in the report and after the result.
   `run_drc.py` also says after every result that a die over the interposer's edge

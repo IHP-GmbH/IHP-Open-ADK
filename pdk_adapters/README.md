@@ -20,8 +20,8 @@ There are two independent adapter axes.
   `vendorx_microbump`). An interconnect adapter is **optional**. It declares
   *how* attachment is checked, the bump-to-bump pitch and spacing (IXN rules).
   Selected via `--interconnect-adapter <name>`, or the `.chiplet`
-  `interconnect.adapter` field. Without it the report says that bump spacing and
-  pitch were not checked. See `interconnect/README.md`.
+  `interconnect.adapter` field. Without it, and without a per-method file, the
+  report says that bump spacing and pitch were not checked. See `interconnect/README.md`.
 
 ## No chiplet adapter
 

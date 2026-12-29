@@ -96,7 +96,8 @@ def get_rules_with_violations(results_database: Union[str, Path]) -> Set[str]:
     return violating_rules
 
 
-# The description the deck gives a rule it did not check (8_1_assembly.drc):
+# The description the deck gives a rule it did not check (8_1_assembly.drc and
+# adk_assembly.drc):
 # "<rule> : not applicable: <reason>", over a category with no item.
 NOT_APPLICABLE = " : not applicable: "
 # Rules the deck does not have, so its report has no category for them.

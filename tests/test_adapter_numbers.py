@@ -16,6 +16,8 @@ from pathlib import Path
 import klayout.db as kdb
 import pytest
 
+from adk_rule_params import load_rule_params
+from conftest import _write_manifest
 from run_drc import EXIT_ENGINE, get_rules_with_violations
 
 ADK_ROOT = Path(__file__).resolve().parents[1]
@@ -46,15 +48,7 @@ def two_bumps(tmp_path):
             kdb.Box(x - 30_000, 220_000, x + 30_000, 280_000), 256))
     gds = tmp_path / "two_bumps.gds"
     layout.write(str(gds))
-    gds.with_suffix(".boundaries.json").write_text(json.dumps({
-        "schema": "adk-boundary-manifest", "version": "1.0.0",
-        "generator": "test_adapter_numbers", "assembly_gds": gds.name,
-        "dbu_um": 0.001, "top_cell": "TOP",
-        "boundaries": [{
-            "instance": "U1", "source_die": "TEST", "class": "chiplet",
-            "polygon_dbu": [[0, 0], [500_000, 0], [500_000, 500_000], [0, 500_000]],
-        }],
-    }))
+    _write_manifest(gds, [(0, 0, 500, 500)])
     return gds
 
 
@@ -86,7 +80,8 @@ def run(two_bumps, tmp_path, monkeypatch):
             methods = tmp_path / "methods.json"
             methods.write_text(json.dumps({
                 "schema": "adk-ixn-methods", "version": "1.0.0",
-                "methods": {"mine": {**method, "dies": ["U1"]}}}))
+                "methods": {"mine": {**method, "dies": ["U1"]}},
+            }).replace("Infinity", "1e999"))  # JSON has no word for it
             command += ["--interconnect-methods", str(methods)]
         proc = subprocess.run(command, capture_output=True, text=True)
         return proc.returncode, proc.stdout + proc.stderr
@@ -135,6 +130,16 @@ def test_an_unusable_number_stops_the_deck(run, tmp_path, key, value, shown):
             f"{shown}. It must be a number larger than 0, in micrometres.") in printed
 
 
+@pytest.mark.parametrize("numbers", [OWN, _without("IXN_spacing")],
+                         ids=["beside the right name", "in its place"])
+def test_a_misspelled_number_stops_the_deck(run, tmp_path, numbers):
+    code, printed = run({**numbers, "IXN_Spacing": "90.0"})
+    assert code == EXIT_ENGINE, printed
+    assert (f'Interconnect adapter "{tmp_path / "my_bumps.drc"}" sets '
+            "interconnect_rules['IXN_Spacing'], which is not a rule value of this "
+            "check. It has IXN_pad_size, IXN_pitch, IXN_spacing.") in printed
+
+
 def test_the_interposer_adapter_does_not_supply_a_bump_number(run):
     code, printed = run(_without("IXN_pitch"),
                         interposer_line="interconnect_rules['IXN_pitch'] = 75.0")
@@ -165,6 +170,7 @@ def test_a_per_method_file_does_not_stand_in_for_the_adapter(run):
 @pytest.mark.parametrize("key, value, shown", [
     ("IXN_spacing", None, "null"), ("IXN_spacing", "wide", '"wide"'),
     ("IXN_spacing", 0, "0"), ("IXN_spacing", -90, "-90"),
+    ("IXN_spacing", float("inf"), "Infinity"),
     ("IXN_pitch", None, "null"), ("IXN_pad_size", None, "null")])
 def test_an_unusable_number_of_a_method_stops_the_deck(
         run, tmp_path, key, value, shown):
@@ -179,7 +185,7 @@ def test_an_unusable_number_of_a_method_stops_the_deck(
 @pytest.mark.parametrize("line, fault", [
     ("drc_rules['ASM_B'] = 300.0",
      "drc_rules['ASM_B'], which is not a rule value of this check. It has "
-     "ASM_b, ASM_e, ASM_g."),
+     f"{', '.join(sorted(load_rule_params(ADK_ROOT)))}."),
     ("drc_rules['ASM_b'] = nil",
      "ASM_b to nil. It must be a number, 0 or larger."),
     ("drc_rules['ASM_e'] = 'large'",

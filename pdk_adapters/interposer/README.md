@@ -118,5 +118,5 @@ interposer).
 This directory covers the interposer axis only: *where* attachment lands. The
 optional interconnect adapter axis (`pdk_adapters/interconnect/`) layers the
 bump-to-bump *method* rules (pitch / spacing) on top. It is purely additive:
-with no interconnect adapter the assembly rules run alone, and the report lists
-the bump rules as not checked. See `docs/adapter_contract.md` for that axis.
+with no interconnect adapter and no per-method file the assembly rules run
+alone, and the report lists the bump rules as not checked. See `docs/adapter_contract.md` for that axis.

@@ -13,12 +13,12 @@ manifest migration; see `config/layers.json` (marked LEGACY).
 
 - `drc/adk_assembly.drc`: top-level wrapper. Interposer-agnostic. It loads the
   shared registries (`config/layers.json` and `config/rule_params.json`), reads
-  the boundary manifest passed as
-  `-rd manifest=<path>` (required unless `legacy_exchange0` is set), and selects
+  the boundary manifest passed as `-rd manifest=<path>` (required unless `legacy_exchange0` is set), and selects
   a required interposer adapter (`-rd adapter=<path>`) plus an optional
   interconnect adapter and per-method interconnect file. It validates that the
-  adapter declares every required abstract input and that every number the
-  adapters and the per-method file state can be used, then concatenates the rule
+  adapter declares every required abstract input and that no number of the
+  adapters or the per-method file is left out, misspelled, zero where it may not
+  be, negative or not a number, then concatenates the rule
   decks and runs them in a single `eval` so all locals are shared. See
   `docs/adapter_contract.md`.
 - `drc/rule_decks/layers_def.drc`: builds the single abstract layer

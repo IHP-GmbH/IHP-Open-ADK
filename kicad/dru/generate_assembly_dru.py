@@ -79,7 +79,8 @@ def load_defaults(path: Path = RULE_PARAMS_JSON) -> Dict[str, float]:
 
 
 def load_interconnect_defaults(path: Path = INTERCONNECT_JSON) -> Dict[str, float]:
-    """Load ADK interconnect-axis defaults. Returns {} if the registry is absent."""
+    """Load the interconnect axis' example numbers; their names are the ones an
+    adapter may set. Returns {} if the registry is absent."""
     if not path.is_file():
         return {}
     return {name: float(value)
@@ -214,16 +215,17 @@ def main():
                              adapter_path, "Interposer")
             adapter_name = adapter_path.stem
 
-        # The interconnect numbers are loaded and forwarded for the documented
+        # The adapter's own numbers, none added: config/interconnect.json only
+        # says which names exist. They are forwarded for the documented
         # append-only render signature, but the current KiCad template emits no
         # IXN constraint (the IXN axis is post-layout/KLayout-only); only the
         # adapter NAME appears, as a provenance comment.
-        interconnect_rules = load_interconnect_defaults()
+        interconnect_rules = {}
         interconnect_adapter_name = None
         if args.interconnect_adapter:
             ixn_adapter_path = resolve_interconnect_adapter_path(args.interconnect_adapter)
-            _apply_overrides(interconnect_rules,
-                             parse_interconnect_overrides(ixn_adapter_path),
+            interconnect_rules = parse_interconnect_overrides(ixn_adapter_path)
+            _apply_overrides(load_interconnect_defaults(), interconnect_rules,
                              ixn_adapter_path, "Interconnect")
             interconnect_adapter_name = ixn_adapter_path.stem
 

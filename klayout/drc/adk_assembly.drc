@@ -76,13 +76,16 @@ rule_value_keys = drc_rules.keys.sort
 
 is_number = lambda { |value| value.is_a?(Numeric) && value.finite? }
 
+check_names = lambda do |setter, table, set, known|
+  unknown = set.keys - known
+  next if unknown.empty?
+  raise "#{setter} sets #{table}['#{unknown.first}'], which is not a rule " \
+        "value of this check. It has #{known.sort.join(', ')}."
+end
+
 # Every value of drc_rules, after the adapter in the file `setter` names ran.
 check_rule_values = lambda do |setter|
-  unknown = drc_rules.keys - rule_value_keys
-  unless unknown.empty?
-    raise "#{setter} sets drc_rules['#{unknown.first}'], which is not a rule " \
-          "value of this check. It has #{rule_value_keys.join(', ')}."
-  end
+  check_names.call(setter, 'drc_rules', drc_rules, rule_value_keys)
   rule_value_keys.each do |key|
     value = drc_rules[key]
     next if is_number.call(value) && value >= 0
@@ -132,9 +135,10 @@ logger.info("Using interposer adapter: #{$adapter}")
 
 #------------------------------------------------------------------------------
 # Interconnect adapter selection (optional second axis)
-#   Absent => the method rules (pitch/spacing) do not run, and unless a
-#   per-method file is given the report says so. Present => they run over the
-#   abstract attachment region the interposer adapter exposes.
+#   Present => the method rules (pitch/spacing) run with its numbers over the
+#   abstract attachment region the interposer adapter exposes. Absent => they
+#   run for the dies of a per-method file alone; without one they do not run,
+#   and the report says so.
 #------------------------------------------------------------------------------
 interconnect_adapter = (!$interconnect_adapter.nil? && !$interconnect_adapter.to_s.empty?) ? $interconnect_adapter : nil
 if interconnect_adapter
@@ -162,7 +166,7 @@ if !$interconnect_methods.nil? && !$interconnect_methods.to_s.empty?
         raise "Interconnect methods entry '#{mid}' missing '#{k}' (#{$interconnect_methods})" unless mdef.key?(k)
       end
       ixn_number_keys.each do |k|
-        check_ixn_number.call(mdef[k], mdef[k].to_json,
+        check_ixn_number.call(mdef[k], mdef[k].nil? ? 'null' : mdef[k].inspect,
                               "Interconnect methods file #{$interconnect_methods.inspect} sets #{k} of method '#{mid}'")
       end
     end
@@ -212,9 +216,10 @@ validation_code = required_inputs.map { |name|
 }.join("\n")
 
 # Build the eval chain. The interposer-only branch is
-# [layers_def, adapter, validation, wire_bond_pads, 8_1_assembly]. The
-# interconnect adapter, its required-input validation, and 8_2_interconnect.drc
-# are appended ONLY when an interconnect adapter is loaded.
+# [layers_def, adapter, validation, rule value check, wire_bond_pads,
+# 8_1_assembly]. An interconnect adapter goes in before 8_1_assembly with the
+# check of its numbers. 8_2_interconnect.drc is appended ONLY when an
+# interconnect adapter or a per-method file is loaded.
 parts = [
   File.read(File.join(rule_decks_dir, 'layers_def.drc')),
   File.read($adapter),
@@ -223,11 +228,14 @@ parts = [
   File.read(File.join(rule_decks_dir, 'wire_bond_pads.drc')),
 ]
 
-# The bump numbers are the interconnect adapter's alone. None is assumed, and
-# none is taken from the interposer adapter, which runs before it.
+# The bump numbers are the interconnect adapter's alone, and none is assumed.
+# The variable is made here so that the check below, which is written outside
+# the eval, sees it. It is emptied again right before the adapter runs, so that
+# the interposer adapter, which runs earlier, cannot supply a number.
 interconnect_rules = {}
 check_interconnect_adapter = lambda do
   setter = "Interconnect adapter #{interconnect_adapter.inspect}"
+  check_names.call(setter, 'interconnect_rules', interconnect_rules, ixn_number_keys)
   missing = ixn_number_keys.reject { |key| interconnect_rules.key?(key) }
   unless missing.empty?
     raise "#{setter} does not set #{missing.join(', ')}. Add one line for each, with your own value " \
