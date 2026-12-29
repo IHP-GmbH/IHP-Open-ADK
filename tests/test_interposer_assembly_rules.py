@@ -44,6 +44,20 @@ def _file(tmp_path, rules=STATED, **change):
     return path
 
 
+def _knowing_a_rule_more(tmp_path):
+    """The start of a command that runs a script of the ADK whose list of rules has ASM_x too,
+    which a file may leave out. No rule of today may be, except the pads'."""
+    schema = json.loads(adk_rule_params.RULE_PARAMS_SCHEMA.read_text())
+    schema["properties"]["rules"]["properties"]["ASM_x"] = {"type": "number"}
+    path = tmp_path / "rule_params.schema.json"
+    path.write_text(json.dumps(schema))
+    return [sys.executable, "-c", (
+        "import pathlib, runpy, sys; root, schema, *sys.argv = sys.argv[1:]; "
+        "sys.path.insert(0, root); import adk_rule_params; "
+        "adk_rule_params.RULE_PARAMS_SCHEMA = pathlib.Path(schema); "
+        "runpy.run_path(sys.argv[0], run_name='__main__')"), str(ADK_ROOT), str(path)]
+
+
 def _adapter(tmp_path, first=GUARD_LINES[0] + "\n", more=""):
     path = tmp_path / "kit.drc"
     path.write_text(first + ADAPTER + more, newline="")
@@ -204,7 +218,7 @@ def test_the_page_for_adapters_gives_the_line():
 def check(tmp_path, monkeypatch):
     """Run the check on two dies ``gap`` um apart, and a wire-bond pad ``pad`` um below
     the first, with the interposer adapter ``adapter``."""
-    def _check(rules_file, adapter, gap=150, pad=None):
+    def _check(rules_file, adapter, gap=150, pad=None, python=(sys.executable,)):
         gds = tmp_path / "two.gds"
         layout = kdb.Layout()
         layout.dbu = 0.001
@@ -219,7 +233,7 @@ def check(tmp_path, monkeypatch):
         _register(tmp_path, monkeypatch, adapter)
         report = tmp_path / "report.lyrdb"
         report.unlink(missing_ok=True)
-        command = [sys.executable, str(RUNNER), "--path", str(gds), "--interposer-adapter", "kit",
+        command = [*python, str(RUNNER), "--path", str(gds), "--interposer-adapter", "kit",
                    "--run_dir", str(tmp_path / "run"), "--report", str(report)]
         if rules_file is not None:
             command += ["--assembly-rules", str(rules_file)]
@@ -251,6 +265,16 @@ def test_the_interposers_distance_judges(check, tmp_path):
     names = {row.findtext("description") for row in
              ET.parse(tmp_path / "report.lyrdb").getroot().findall("categories/category")}
     assert "ASM.b : Min. chiplet-to-chiplet spacing is 120.0 um" in names
+
+
+@needs_klayout
+@pytest.mark.klayout_cli
+def test_a_rule_that_is_not_checked_is_said(check, tmp_path):
+    rules = _file(tmp_path)
+    code, printed, found = check(rules, _adapter(tmp_path), gap=121,
+                                 python=_knowing_a_rule_more(tmp_path))
+    assert (code, found) == (0, set()), printed
+    assert f"{rules} does not state ASM_x, so ASM_x is not checked." in printed
 
 
 @needs_klayout
@@ -324,8 +348,8 @@ def test_the_pad_distance_is_asked_for_only_with_pads(check, tmp_path):
 
 
 # --- the KiCad rules --------------------------------------------------------------- #
-def _generate(*args):
-    done = subprocess.run([sys.executable, str(GENERATOR), *map(str, args)],
+def _generate(*args, python=(sys.executable,)):
+    done = subprocess.run([*python, str(GENERATOR), *map(str, args)],
                           capture_output=True, text=True)
     return done.returncode, done.stdout, done.stderr
 
@@ -337,6 +361,15 @@ def test_the_kicad_rules_use_the_file_and_name_it(tmp_path, monkeypatch):
     assert (code, err) == (0, "")
     assert f"# Source: {rules}, stated by the interposer of adapter kit\n" in out
     assert "(min 0.12mm)" in out
+
+
+def test_the_kicad_rules_say_a_rule_that_is_not_checked(tmp_path, monkeypatch):
+    rules = _file(tmp_path)
+    _register(tmp_path, monkeypatch, _adapter(tmp_path))
+    code, _, err = _generate("--interposer-adapter", "kit", "--assembly-rules", rules,
+                             python=_knowing_a_rule_more(tmp_path))
+    assert (code, err) == (
+        0, f"warning: {rules} does not state ASM_x, so ASM_x is not checked.\n")
 
 
 def test_the_kicad_rules_hold_the_adapter_to_the_file(tmp_path, monkeypatch):

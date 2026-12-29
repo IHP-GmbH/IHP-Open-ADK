@@ -1,7 +1,7 @@
 The reader of an interposer's own assembly rules file, its schema and its cases:
 copies from chiplet-spec, byte for byte, no edits.
 
-Pinned commit:  410529f61c6a9623e4e0245580e62b2d4d34550c
+Pinned commit:  14686c1b1cd6c7601aee0af25441778645144164
 
 vendor/technology_package_rules_file.py
   from  reference/python/chiplet_format_io/technology_package_rules_file.py
