@@ -1,5 +1,13 @@
 # Vendored libraries
 
+## technology_package_rules_file.py
+
+Copy of chiplet-spec's one reader of an assembly rules file, the file an
+interposer's technology package names. `adk_rule_params.read_assembly_rules` loads
+it by its path. It imports the standard library only, so the DRC needs no other
+package for it. Its commit, and those of its schema and cases, are in
+`tests/fixtures/assembly_rules.PROVENANCE.txt`; the three move together.
+
 ## chiplet_format_io
 
 Byte-identical copy of the Apache-2.0 reference `.chiplet` reader/writer from

@@ -1,9 +1,9 @@
 {
  "_comment": [
   "What every reader of an interposer's own assembly rules file does with it: the form is schemas/rule_params.schema.json.",
-  "'text' is the file as written. 'values': it is read, with these rules. 'refused': it is refused; the message is the file's path followed by these words, or, where this is null, the tool's own words, which name the path. 'warned': the warning after the path.",
+  "'text' is the file as written. 'values': it is read, with these rules. 'refused': it is refused; the message is the file's path followed by these words, or, where this is null, the reason comes from the JSON parser and the message only names the path. 'warned': the warning after the path.",
   "'wire_bond_pads' says whether the interposer has such pads, where the case depends on it.",
-  "Each tool that reads the file runs these cases on a copy of this file, byte for byte. Add or change cases here."
+  "Every tool carries the one reader of the file; these cases then hold that the tool passes its answer on unchanged. Each runs them on a copy of this file, byte for byte. Add or change cases here."
  ],
  "form": "0.3",
  "cases": [
@@ -55,7 +55,7 @@
   {
    "name": "a newer minor",
    "text": "{\"version\": \"0.4\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
-   "warned": "version '0.4' is newer than the supported '0.3' (same major 0); reading it as '0.3'; anything in it that this version does not know is refused",
+   "warned": " has the form 0.4, which is later than the 0.3 this tool reads. It is read as 0.3, and anything in it that 0.3 does not have is refused.",
    "values": {
     "ASM_b": 120.0,
     "ASM_e": 10000.0,
@@ -95,7 +95,7 @@
   {
    "name": "an invented rule in a newer minor",
    "text": "{\"version\": \"0.4\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0, \"ASM_h\": 1.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
-   "warned": "version '0.4' is newer than the supported '0.3' (same major 0); reading it as '0.3'; anything in it that this version does not know is refused",
+   "warned": " has the form 0.4, which is later than the 0.3 this tool reads. It is read as 0.3, and anything in it that 0.3 does not have is refused.",
    "refused": " states the rule ASM_h, which this tool does not know, so it could not be checked. Nothing was run. It knows ASM_b, ASM_e and ASM_g. Correct the name, or use a newer version of the tool."
   },
   {
@@ -176,37 +176,37 @@
   {
    "name": "descriptions a list",
    "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": [\"ASM_b\"]}",
-   "refused": null
+   "refused": " has rule_descriptions that are not an object."
   },
   {
    "name": "a description that is no text",
    "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}, \"description\": 1}",
-   "refused": null
+   "refused": ": description is 1. It must be a text."
   },
   {
    "name": "a rule's description that is no text",
    "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": 1}}",
-   "refused": null
+   "refused": ": rule_descriptions/ASM_b is 1. It must be a text."
   },
   {
    "name": "no version",
    "text": "{\"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
-   "refused": null
+   "refused": " states no version. Write it as \"MAJOR.MINOR\"; the present form is \"0.3\"."
   },
   {
    "name": "a version that is a number",
    "text": "{\"version\": 0.3, \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
-   "refused": null
+   "refused": ": version 0.3 is not a version. Write it as \"MAJOR.MINOR\"; the present form is \"0.3\"."
   },
   {
    "name": "a version without a minor",
    "text": "{\"version\": \"0\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
-   "refused": null
+   "refused": ": version \"0\" is not a version. Write it as \"MAJOR.MINOR\"; the present form is \"0.3\"."
   },
   {
    "name": "another major",
    "text": "{\"version\": \"1.0\", \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
-   "refused": null
+   "refused": " has the form 1.0, and this tool reads 0.3. Use a version of the tool that reads 1.0, or bring the file to 0.3."
   },
   {
    "name": "no object",

@@ -16,6 +16,8 @@ layout is checked differently.
   it beside each number at its end. A rule or key that this ADK does not know, a
   missing rule, and a value that is not a number larger than 0 are refused before
   anything runs. `ASM_g` may be missing when the interposer has no wire-bond pads.
+  The reader of the file is chiplet-spec's, a copy in `vendor/`, so every tool takes
+  and refuses the same files in the same words.
 - The adapter of such an interposer begins with one line that stops every check
   started without the file, older ADKs included. With the file, an adapter without
   that line is refused, and so is a `drc_rules` line in either adapter. See

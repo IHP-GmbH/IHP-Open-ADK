@@ -1,0 +1,21 @@
+The reader of an interposer's own assembly rules file, its schema and its cases:
+copies from chiplet-spec, byte for byte, no edits.
+
+Pinned commit:  a5f6e98e13e800aa18f6c38eef7e0610aa83ef65
+
+vendor/technology_package_rules_file.py
+  from  reference/python/chiplet_format_io/technology_package_rules_file.py
+  sha256 087a774f1dd5fbf58adc1fd587e471a40b3c5e868cbc2b84e7458702d3635a9b
+config/schema/rule_params.schema.json
+  from  schemas/rule_params.schema.json
+  sha256 f6f8cc0eeb22d29ec34fa95b9cc9ed2840cb8fa0379ad63e07baa7ea65b717b2
+tests/fixtures/assembly_rules_cases.json
+  from  conformance/fixtures/assembly_rules_cases.json
+  sha256 5aeb991134eb8636b0ea3b9f2bb5b898436413865acb86d1b3b79b46b0074819
+
+Do NOT edit them here. Change them in chiplet-spec, copy all three again and move the
+commit. test_the_copies_are_chiplet_specs in tests/test_interposer_assembly_rules.py
+holds them to that commit.
+
+Why: the router and the ADK read the same file, and one reader with one list of
+rules cannot take a name or a number in one tool and refuse it in the other.

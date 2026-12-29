@@ -22,16 +22,16 @@ putting the ADK on ``sys.path``. Adapter ids resolve through
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import math
 import re
-import sys
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple, Union
+from types import ModuleType
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 __all__ = [
     "RULE_PARAMS_RELPATH",
-    "SUPPORTED_ASSEMBLY_RULES_VERSION",
     "GUARD_LINES",
     "NO_FILE_GIVEN",
     "AssemblyRulesError",
@@ -48,10 +48,7 @@ __all__ = [
 
 RULE_PARAMS_RELPATH = Path("config") / "rule_params.json"
 RULE_PARAMS_SCHEMA = Path(__file__).resolve().parent / "config" / "schema" / "rule_params.schema.json"
-
-#: The form of an interposer's own assembly rules file this ADK reads. It is not the
-#: ADK's release, nor the number of config/rule_params.json.
-SUPPORTED_ASSEMBLY_RULES_VERSION = "0.3"
+RULES_READER = Path(__file__).resolve().parent / "vendor" / "technology_package_rules_file.py"
 
 #: What an interposer with its own values says when a check was started without them.
 NO_FILE_GIVEN = (
@@ -154,91 +151,38 @@ def read_assembly_rules(path: Union[str, Path], *,
     """Return the rules an interposer states in the file at ``path``.
 
     The file has the form of config/rule_params.json and is used whole, so what is not
-    known in it is refused, and so is a missing rule. The names come from the schema.
-    ``ASM_g`` may be missing here; the check asks for it when the interposer has
-    wire-bond pads.
+    known in it is refused, and so is a missing rule. ``ASM_g`` may be missing here; the
+    check asks for it when the interposer has wire-bond pads.
     """
+    reader = _rules_reader()
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"),
-                          object_pairs_hook=lambda pairs: _once(path, pairs))
-    except AssemblyRulesError:  # a ValueError too, with its own words
-        raise
-    except (OSError, ValueError) as exc:
-        reason = getattr(exc, "strerror", None) or exc
+        return reader.read_rules(Path(path), _rules_schema(), pads=None, on_warn=on_warn).values
+    except reader.RulesFileError as exc:
+        raise AssemblyRulesError(str(exc)) from exc
+
+
+def _rules_reader() -> ModuleType:
+    """The reader every tool uses, a copy of chiplet-spec's (vendor/README.md). Loaded by its
+    path and only when a file is read, so this module still loads alone from its own file."""
+    spec = importlib.util.spec_from_file_location(RULES_READER.stem, RULES_READER)
+    reader = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reader)
+    return reader
+
+
+def _rules_schema() -> Dict[str, Any]:
+    """The schema of the file, which holds the names of the rules."""
+    try:
+        schema = json.loads(RULE_PARAMS_SCHEMA.read_text(encoding="utf-8"))
+        schema["properties"]["rules"]["properties"]
+    except (OSError, ValueError, LookupError, TypeError) as exc:
+        reason = getattr(exc, "strerror", None) or (
+            exc if isinstance(exc, ValueError) else "it holds no list of rules")
         raise AssemblyRulesError(
-            f"The assembly rules file {path} cannot be read: {reason}. No other values were "
-            "used in its place. Check the path given to --assembly-rules.") from exc
-    if not isinstance(data, dict):
-        raise AssemblyRulesError(f"{path} is not a JSON object.")
-    schema = json.loads(RULE_PARAMS_SCHEMA.read_text(encoding="utf-8"))
-    table = schema["properties"]["rules"]
-    _check_form(path, data.get("version"), on_warn)
-    for key in sorted(set(data) - set(schema["properties"])):
-        raise AssemblyRulesError(
-            f"{path} has the key {key}, which this tool does not know. Nothing was run. The "
-            f"file may have {_listed(schema['properties'])}.")
-    rules, described = data.get("rules"), data.get("rule_descriptions", {})
-    if not isinstance(rules, dict):
-        raise AssemblyRulesError(f"{path} has no object rules.")
-    if not isinstance(described, dict):
-        raise AssemblyRulesError(f"{path} has rule_descriptions that are not an object.")
-    for name in sorted((set(rules) | set(described)) - set(table["properties"])):
-        raise AssemblyRulesError(
-            f"{path} states the rule {name}, which this tool does not know, so it could not be "
-            f"checked. Nothing was run. It knows {_listed(table['properties'])}. Correct the "
-            "name, or use a newer version of the tool.")
-    for name, value in sorted(rules.items()):
-        # NaN compares false with every number, and true is an int to Python.
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not (
-                0 < value <= sys.float_info.max):
-            raise AssemblyRulesError(
-                f"{path} states {name} as {json.dumps(value)}. It must be a number larger than 0.")
-    for name in table["required"]:
-        if name not in rules:
-            raise AssemblyRulesError(
-                f"{path} does not state {name}. An interposer's own file is used whole, and no "
-                f"value is taken from the ADK in its place. Add {name}.")
-    texts = {"description": data.get("description", ""),
-             **{f"rule_descriptions/{name}": text for name, text in described.items()}}
-    for where, text in texts.items():
-        if not isinstance(text, str):
-            raise AssemblyRulesError(f"{path}: {where} is {json.dumps(text)}. It must be a text.")
-    return {name: float(value) for name, value in rules.items()}
-
-
-def _once(path: Union[str, Path], pairs) -> Dict[str, object]:
-    """One JSON object, refused when it states a name twice: ``json`` keeps the last value
-    and does not say so."""
-    stated: Dict[str, object] = {}
-    for name, value in pairs:
-        if name in stated:
-            raise AssemblyRulesError(
-                f"{path} states {name} twice. Nothing was run. Keep the one that holds.")
-        stated[name] = value
-    return stated
-
-
-def _listed(names) -> str:
-    *most, last = names
-    return f"{', '.join(most)} and {last}"
-
-
-def _check_form(path, version, on_warn: Optional[Callable[[str], None]]) -> None:
-    """Refuse another major of the file's form; say it when the minor is higher."""
-    known = SUPPORTED_ASSEMBLY_RULES_VERSION
-    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+(\.[0-9]+)?", version):
-        raise AssemblyRulesError(
-            f'{path}: version {json.dumps(version)} is not a version. Write it as "MAJOR.MINOR"; '
-            f'the present form is "{known}".')
-    stated, own = ([int(part) for part in text.split(".")[:2]] for text in (version, known))
-    if stated[0] != own[0]:
-        what = "Use a newer ADK." if stated > own else f"Bring the file to the form {known}."
-        raise AssemblyRulesError(
-            f"{path} has version {version}, and this ADK reads the form {known}. {what}")
-    if stated > own and on_warn is not None:
-        on_warn(f"{path}: version {version!r} is newer than the supported {known!r} (same major "
-                f"{own[0]}); reading it as {known!r}; anything in it that this version does not "
-                "know is refused")
+            f"The ADK's list of the assembly rules, {RULE_PARAMS_SCHEMA}, cannot be read: "
+            f"{reason}. This copy of the ADK is damaged. Nothing was run. Install the ADK "
+            "again.") from exc
+    return schema
 
 
 def _adapter_lines(path: Union[str, Path]) -> List[str]:

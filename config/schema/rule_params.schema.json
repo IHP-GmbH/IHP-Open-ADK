@@ -2,7 +2,7 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://heterogenic-chip-design-project/adk/config/schema/rule_params.schema.json",
     "title": "ADK rule parameter registry",
-    "description": "The assembly rules: the ADK's own file, and the file a technology package names in assembly_rules, which is used whole in its place. The rules and the keys are closed: a tool refuses what it does not know in a package's file, because a rule nobody checks is worse than a run that does not start. A rule added here is one a tool must obey, so a package that states it needs requires_reader (docs/VERSION_POLICY.md of chiplet-spec).",
+    "description": "The assembly rules: the ADK's own file, and the file a technology package names in assembly_rules, which is used whole in its place. The rules and the keys are closed: a tool refuses what it does not know in a package's file, because a rule nobody checks is worse than a run that does not start.",
     "type": "object",
     "additionalProperties": false,
     "required": ["version", "rules"],

@@ -6,6 +6,7 @@ with a line that stops every check started without the file. Two dies stand
 150 um apart: too near for the ADK's 200 um, far enough for the interposer's 120.
 """
 
+import hashlib
 import json
 import re
 import shutil
@@ -18,10 +19,10 @@ import klayout.db as kdb
 import pytest
 
 import adk_rule_params
-from adk_rule_params import (GUARD_LINES, NO_FILE_GIVEN, SUPPORTED_ASSEMBLY_RULES_VERSION,
-                             AssemblyRulesError, check_assembly_rules, has_guard_line,
+from adk_rule_params import (GUARD_LINES, NO_FILE_GIVEN, AssemblyRulesError, check_assembly_rules, has_guard_line,
                              load_rule_params, read_assembly_rules)
 from conftest import _write_manifest
+from test_chiplet2dbx import _copies_match_pin, _judge_pin_verdict, _spec_root
 from run_drc import EXIT_ENGINE, get_rules_with_violations
 
 ADK_ROOT = Path(__file__).resolve().parents[1]
@@ -53,8 +54,25 @@ def _adapter(tmp_path, first=GUARD_LINES[0] + "\n", more=""):
 CASES = json.loads((ADK_ROOT / "tests" / "fixtures" / "assembly_rules_cases.json").read_text())
 
 
-def test_the_cases_are_of_the_form_this_reader_reads():
-    assert CASES["form"] == SUPPORTED_ASSEMBLY_RULES_VERSION
+def test_the_copies_are_chiplet_specs():
+    """The reader, the schema with the names of the rules, and the cases below are the bytes of
+    the commit their provenance file names, all three."""
+    text = (ADK_ROOT / "tests" / "fixtures" / "assembly_rules.PROVENANCE.txt").read_text()
+    pin = re.search(r"^Pinned commit:  ([0-9a-f]{40})$", text, re.M)[1]
+    copies = re.findall(r"^(\S+)\n  from  (\S+)\n  sha256 ([0-9a-f]{64})$", text, re.M)
+    assert [ADK_ROOT / name for name, _, _ in copies] == [
+        adk_rule_params.RULES_READER, adk_rule_params.RULE_PARAMS_SCHEMA,
+        ADK_ROOT / "tests" / "fixtures" / "assembly_rules_cases.json"]
+    for name, _, digest in copies:
+        assert hashlib.sha256((ADK_ROOT / name).read_bytes()).hexdigest() == digest, name
+    root, named = _spec_root()
+    _judge_pin_verdict(_copies_match_pin(
+        root, pin, [(ADK_ROOT / name, source) for name, source, _ in copies],
+        "the copy of the assembly rules reader"), named)
+
+
+def test_the_cases_are_of_the_form_the_reader_reads():
+    assert CASES["form"] == adk_rule_params._rules_reader().SUPPORTED_ASSEMBLY_RULES_VERSION
 
 
 @pytest.mark.parametrize("case", CASES["cases"], ids=[case["name"] for case in CASES["cases"]])
@@ -74,24 +92,41 @@ def test_a_file_is_read_or_refused_as_every_reader_does(tmp_path, case):
         assert str(path) in str(caught.value)
         if case["refused"] is not None:
             assert str(caught.value) == f"{path}{case['refused']}"
-    assert seen == ([f"{path}: {case['warned']}"] if "warned" in case else [])
-
-
-@pytest.mark.parametrize("own, version, words", [
-    ("0.3", "1.0", "has version 1.0, and this ADK reads the form 0.3. Use a newer ADK."),
-    ("1.2", "0.3", "has version 0.3, and this ADK reads the form 1.2. Bring the file to the form 1.2.")])
-def test_another_major_says_what_to_do(tmp_path, monkeypatch, own, version, words):
-    monkeypatch.setattr(adk_rule_params, "SUPPORTED_ASSEMBLY_RULES_VERSION", own)
-    path = _file(tmp_path, version=version)
-    with pytest.raises(AssemblyRulesError) as caught:
-        read_assembly_rules(path)
-    assert str(caught.value) == f"{path} {words}"
+    assert seen == ([f"{path}{case['warned']}"] if "warned" in case else [])
 
 
 def test_a_file_that_is_not_there_is_refused(tmp_path):
     with pytest.raises(AssemblyRulesError, match="cannot be read: No such file or directory. No "
-                       "other values were used in its place. Check the path given to --assembly-rules."):
+                       "other values were used in its place. Check the file and its path."):
         read_assembly_rules(tmp_path / "none.json")
+
+
+@pytest.mark.parametrize("damage, reason", [
+    (None, "No such file or directory"), ("{", None), ("[]", "it holds no list of rules"),
+    ('{"properties": {}}', "it holds no list of rules")])
+def test_a_damaged_list_of_rules_is_said(tmp_path, monkeypatch, damage, reason):
+    schema = tmp_path / "rule_params.schema.json"
+    if damage is not None:
+        schema.write_text(damage)
+    monkeypatch.setattr(adk_rule_params, "RULE_PARAMS_SCHEMA", schema)
+    with pytest.raises(AssemblyRulesError) as caught:
+        read_assembly_rules(_file(tmp_path))
+    said = re.fullmatch(
+        r"The ADK's list of the assembly rules, (\S+), cannot be read: (.*)\. This copy of the ADK "
+        r"is damaged\. Nothing was run\. Install the ADK again\.", str(caught.value))
+    assert said[1] == str(schema) and reason in (None, said[2])
+
+
+def test_the_module_loads_alone_from_its_file(tmp_path):
+    """A flow loads it from a pinned ADK by its path, without the ADK on sys.path: only
+    reading an interposer's file needs the reader beside it."""
+    alone = tmp_path / "adk_rule_params.py"
+    shutil.copyfile(ADK_ROOT / "adk_rule_params.py", alone)
+    run = subprocess.run([sys.executable, "-I", "-S", "-c", (
+        "import importlib.util as u, sys; s = u.spec_from_file_location('m', sys.argv[1]); "
+        "m = u.module_from_spec(s); s.loader.exec_module(m); print(len(m.GUARD_LINES))"),
+        str(alone)], capture_output=True, text=True)
+    assert (run.returncode, run.stdout) == (0, "1\n"), run.stderr
 
 
 def test_the_adks_own_file_would_pass_as_an_interposers():
