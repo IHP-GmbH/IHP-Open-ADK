@@ -74,7 +74,8 @@ construction a subset of the registry table's vetted values.
 
 Exit codes at a consumer boundary come from `adk_registry.exit_code_for`:
 unknown or malformed id (and a path where an id belongs) is `1`, an unusable
-registry is `5`, a registry declaring an unreadable major is `6`.
+registry is `5` (a malformed id in the file makes it one), a registry declaring
+an unreadable major is `6`.
 
 ## Registry layers
 
@@ -93,6 +94,10 @@ consumers log it, so which registry answered is never silent.
 `run_drc.py --list-adapters` prints the registered ids with their decks and
 sources.
 
+A registry file that is broken as a whole stops every consumer. An entry whose
+own file is gone or cannot be read stops only a run that selects it; any other DRC
+run names the entry in one line and leaves it out.
+
 ## Migration: the path form is gone
 
 Adapters used to be selectable either by shortname or by an absolute path to a
@@ -106,19 +111,9 @@ looking like a path.
   `--interconnect-adapter ihp_cupillar`, and the other built-in ids all still
   work exactly as before.
 - Using an unregistered deck (a PDK author's work in progress, an operator's
-  local variant): **register it**, then name the id. Write a
-  `registry.json` next to it and point `ADK_REGISTRY_DIR` at that directory,
-  or add the entry to `$XDG_CONFIG_HOME/adk-tools/registry.json`:
-
-  ```json
-  {
-    "schema": "adk-registry",
-    "version": "1.0",
-    "adapters": { "my_interposer_wip": "/abs/path/to/my_interposer.drc" }
-  }
-  ```
-
-  then `--interposer-adapter my_interposer_wip`.
+  local variant): **register it**, then name the id, as
+  [An adapter outside this repository](../pdk_adapters/README.md#an-adapter-outside-this-repository)
+  shows.
 
 Registering is a deliberate, auditable act by the operator, in a location a
 project archive cannot write. Naming a path was neither.

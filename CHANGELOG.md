@@ -14,6 +14,8 @@ the words of three descriptions; no rule value changes.
 
 - `ASM.b` reports two dies that share an edge, turned dies too. It used to read
   them as one outline and found nothing; dies that meet at a corner were found.
+- `ASM.b` measures each pair of dies. It no longer reports a narrow slot or notch
+  in the outline of one die. It finds two sharp corners that come too near.
 - `IXN.b` (also per method and `.unclaimed`) reports openings that touch or
   overlap. They reach the deck as one polygon, and it found nothing. A single
   opening that is longer than it is wide, has an inward corner, or is twice as
@@ -35,6 +37,11 @@ the words of three descriptions; no rule value changes.
   such as `ASM_B` or `IXN_Spacing`; an `ASM_*` value that is negative or not a
   number. A misspelled name was ignored. An unusable `IXN_spacing` or `ASM_*` was
   read as 0 or less, and the rule found nothing.
+- When no adapter sets `ASM_b`, `ASM_e` or `ASM_g`, the DRC says at its end which
+  of these rules ran with the ADK's own number, and the number. Findings, report
+  and exit code stay. Inside an adapter, `drc_rules['ASM_b']` reads the ADK's
+  number as before; every other way of reading the table (`key?`, `fetch`, `each`,
+  `transform_values!`, `merge!` with a block) now sees only what an adapter has set.
 - A run without an interconnect adapter and without a per-method file lists
   `IXN.b` and `IXN.e` as not checked, in the report and after the result.
   `run_drc.py` also says after every result that a die over the interposer's edge
@@ -87,6 +94,20 @@ the words of three descriptions; no rule value changes.
   names `a`, `a`, `a_2`: its bump map named two bumps `a_2`, and no longer does.
 - The reader of the pillar manifest moved to `openroad/pillar_manifest.py`;
   `checks/pads_vs_pillars.py` uses it and keeps its function and its messages.
+- `run_drc.py` runs on when a registry of yours names an adapter whose file is
+  gone or cannot be read, and the run does not use it: one line names the entry
+  that was left out. A missing file used to stop every run, with the shipped
+  adapters too. Selecting such an entry ends with exit 5.
+- `run_drc.py --list-adapters` marks such an entry and goes on. For a registry
+  file that is broken as a whole it says which file and where, and exits 5 (6 for
+  a version it does not read). It used to end in a traceback. A registry file that
+  is not UTF-8 text, or lies in a folder you may not read, is exit 5 in a DRC run
+  too; that was a traceback as well.
+- CHANGED EXIT CODE: an id of a wrong form in a registry file, such as
+  `my/bumps`, makes the whole file broken: exit 5, with the file named. For one
+  among the adapters `run_drc.py` used to exit 1, its code for findings too.
+  Every reader of the registry now refuses such a file, also when the id is among
+  the roots or interpreters, or when it asks for another id.
 - BREAKING: `chiplet2dbx.py` refuses a `gds_origin` die exported without
   `--views` unless `--contract REF=DIR` gives its die contract (in the API,
   `die_boxes=`). A command line or caller that exported such a die before

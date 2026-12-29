@@ -16,37 +16,48 @@ logger.info('ADK: starting assembly DRC checks')
 # Rule ASM.a -- chiplet boundaries must not overlap.
 # Single-tier assumption: chiplet_boundary is a flat 2D region (the boundary
 # manifest carries no z), so XY overlap is flagged even where dies at
-# different z would make it legal. See docs/architecture.md, Known limitations.
+# different z would make it legal.
 logger.info('ADK: ASM.a')
 asm_a = chiplet_boundary.merged(2)
 asm_a.output('ASM.a', 'ASM.a : Chiplet boundaries must not overlap')
 asm_a.forget
 
-# Rule ASM.b -- minimum chiplet-to-chiplet spacing. `space` reads two dies that
-# share an edge as one merged polygon and finds nothing, so each outline is also
-# compared with the others on its own. The 2 dbu close the gap that rounding to
-# the grid leaves between two turned dies; `raw.space` still misses some of
-# those. Dies that overlap are ASM.a's.
+# Rule ASM.b -- minimum chiplet-to-chiplet spacing, measured for each pair of
+# dies. A check of all outlines together merges dies that touch into one polygon
+# and misses the distances between them, and `space` also reports a slot in one
+# die's own outline. The 2 dbu find turned dies that touch, where rounding to
+# the grid leaves a gap or an overlap below 1 dbu. Where two dies overlap is
+# ASM.a's. Edges at any angle count (KLayout's default leaves out those at 90
+# degrees or more, so two sharp corners), but not where dies cross.
 logger.info('ADK: ASM.b')
 asm_b_value = drc_rules['ASM_b'].to_f
 asm_b_message = "ASM.b : Min. chiplet-to-chiplet spacing is #{asm_b_value} um"
-asm_b = chiplet_boundary.space(asm_b_value.um, euclidian)
-asm_b.output('ASM.b', asm_b_message)
-asm_b.forget
-outlines = chiplet_boundary.data.each.map { |outline| RBA::Region.new(outline) }
+name_adk_number.call('ASM_b', asm_b_message)
+asm_b_dbu = (asm_b_value / dbu).round
+asm_b_gaps = RBA::EdgePairs.new
 asm_b_touch = polygon_layer
+# KLayout's own regions: the pairs grow with the square of the dies, and layers of
+# the deck take about 3 ms for each pair.
+outlines = chiplet_boundary.data.each.map { |outline| RBA::Region.new(outline) }
 outlines.combination(2) do |one, other|
-  next unless (one & other).is_empty?
-  (one.sized(2) & other).each { |contact| asm_b_touch.insert(contact) }
+  apart = (one & other).is_empty?
+  asm_b_gaps.insert(one.separation_check(
+    other, asm_b_dbu, false, RBA::Region::Euclidian, apart ? 180 : 90))
+  asm_b_touch.data.insert(one.sized(2) & other) if apart
 end
+asm_b = DRC::DRCLayer.new(self, asm_b_gaps)
+asm_b.output('ASM.b', asm_b_message)
 asm_b_touch.output('ASM.b', asm_b_message)
+asm_b.forget
 asm_b_touch.forget
 
 # Rule ASM.e -- minimum chiplet area (degenerate-polygon sanity check).
 logger.info('ADK: ASM.e')
 asm_e_value = drc_rules['ASM_e'].to_f
+asm_e_message = "ASM.e : Min. chiplet area is #{asm_e_value} um2"
+name_adk_number.call('ASM_e', asm_e_message)
 asm_e = chiplet_boundary.with_area(nil, asm_e_value.um2)
-asm_e.output('ASM.e', "ASM.e : Min. chiplet area is #{asm_e_value} um2")
+asm_e.output('ASM.e', asm_e_message)
 asm_e.forget
 
 # Rule ASM.f -- chiplet-attachment geometry overlapping a chiplet boundary
@@ -66,11 +77,11 @@ asm_f.forget
 # rule is not applicable: its category is written with no item and a
 # description that says so, which a reader must not take for a pass.
 logger.info('ADK: ASM.g')
-raise "ADK rule parameters have no 'ASM_g'" unless drc_rules.key?('ASM_g')
 asm_g_value = drc_rules['ASM_g'].to_f
 if wire_bond_pads
   logger.info("ADK: ASM.g #{wire_bond_pads.count} pads checked")
   asm_g_message = "ASM.g : Min. die edge to wire-bond pad distance is #{asm_g_value} um"
+  name_adk_number.call('ASM_g', asm_g_message)
   asm_g = wire_bond_pads.separation(chiplet_boundary, asm_g_value.um, euclidian)
   asm_g.output('ASM.g', asm_g_message)
   asm_g.forget

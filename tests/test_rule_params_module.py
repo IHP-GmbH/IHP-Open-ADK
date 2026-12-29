@@ -21,9 +21,7 @@ if str(ADK_ROOT) not in sys.path:
     sys.path.insert(0, str(ADK_ROOT))
 
 import adk_rule_params as rp  # noqa: E402
-
-INTERCONNECT_IDS = tuple(sorted(
-    p.stem for p in (ADK_ROOT / "pdk_adapters" / "interconnect").glob("*.drc")))
+from conftest import INTERCONNECT_IDS  # noqa: E402
 
 _PROBE = r"""
 import importlib.util, json, sys

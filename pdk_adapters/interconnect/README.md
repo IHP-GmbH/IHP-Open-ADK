@@ -8,11 +8,13 @@ interposer geometry: same layout, different verdict.
 
 ## Location & selection
 
-An adapter is a `.drc` file under `pdk_adapters/interconnect/`; its id is the
-file basename (e.g. `ihp_cupillar`). Select it at the runner with
-`--interconnect-adapter <id>` (a shortname resolved against
-`pdk_adapters/interconnect/<id>.drc`, or an absolute path), or through the
-orchestrator via the `.chiplet` YAML's `interconnect.adapter` field.
+An adapter is a `.drc` file. Those of this repository are in
+`pdk_adapters/interconnect/`; the id of each is its file basename (e.g.
+`ihp_cupillar`), registered in `adk_registry.builtin.json`.
+Select it at the runner with `--interconnect-adapter <id>`, or through the
+orchestrator via the `.chiplet` YAML's `interconnect.adapter` field. A path is
+refused. For an adapter of your own, see
+[An adapter outside this repository](../README.md#an-adapter-outside-this-repository).
 
 The axis also runs on a per-method file alone (`--interconnect-methods`,
 below). With neither, no interconnect rule runs, and the report lists `IXN.b`
@@ -71,4 +73,4 @@ boundary manifest. See
 - `ihp_sbump`: IHP/PacTech SAC305 solder bump.
 - `vendorx_microbump`: fictional non-IHP fine-pitch microbump demo.
 
-See `../../docs/adapter_contract.md` and `../../docs/architecture.md`.
+See `../../docs/adapter_contract.md`.

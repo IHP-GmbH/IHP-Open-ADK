@@ -22,6 +22,9 @@ from pathlib import Path
 import klayout.db as kdb
 import pytest
 
+from adk_registry import resolve_adapter
+from adk_rule_params import parse_interconnect_overrides
+from conftest import ATTACHMENT_LAYER, BUMP_NUMBERS, INTERCONNECT_IDS
 from run_drc import get_rules_with_violations
 
 ADK_ROOT = Path(__file__).resolve().parents[1]
@@ -39,8 +42,6 @@ pytestmark = [
 # Adapters are named by registry id only; tests/fixtures/registry.json (wired
 # in by conftest's session registry_layer fixture) declares this one.
 TEST_ADAPTER_ID = "test_interposer"
-
-ATTACHMENT_LAYER = (999, 0)  # must match test_interposer_adapter.drc
 
 
 def _um(v):
@@ -164,7 +165,7 @@ def test_vendorx_microbump_accepts_same_geometry(tmp_path):
 # keep the assembly-global adapter numbers.
 # ---------------------------------------------------------------------------
 
-COARSE = {"IXN_spacing": 40.0, "IXN_pitch": 75.0, "IXN_pad_size": 35.0}
+COARSE = BUMP_NUMBERS
 FINE = {"IXN_spacing": 15.0, "IXN_pitch": 50.0, "IXN_pad_size": 35.0}
 
 
@@ -544,7 +545,6 @@ _DIAGONAL = 1 / math.sqrt(2)
 _PITCH_CASES = {
     # name: (outline, size, dx, dy, the rules that must fail)
     "small-openings-too-near": (_square, 30, 72, 0, {"IXN.e"}),
-    "small-openings-diagonal": (_circle, 30, 72 * _DIAGONAL, 72 * _DIAGONAL, {"IXN.e"}),
     # The corners of the squares are 26.5 um apart, their centres 76 um.
     "square-openings-diagonal": (_square, 35, 76 * _DIAGONAL, 76 * _DIAGONAL, {"IXN.b"}),
     "just-under": (_circle, 35, 74.98, 0, {"IXN.b", "IXN.e"}),
@@ -553,10 +553,15 @@ _PITCH_CASES = {
     "circles-diagonal": (_circle, 35, 75.002 * _DIAGONAL, 75.002 * _DIAGONAL, set()),
     "odd-width": (_square, 34.999, 75, 0, set()),
     "large-openings-legal-pitch": (_square, 40, 76, 0, {"IXN.b"}),
+    "small-openings-diagonal-at-the-pitch": (_circle, 30, 75 * _DIAGONAL, 75 * _DIAGONAL, set()),
+    "small-openings-diagonal-just-under": (
+        _circle, 30, 74.95 * _DIAGONAL, 74.95 * _DIAGONAL, {"IXN.e"}),
 }
+# The corners of a circle lie on the grid, so its width is not the same in every direction.
+_OBLIQUE = [(degrees, short) for degrees in (7, 23, 38) for short in (0.0, 0.05)]
 
 
-def _two_rules(gds, tmp_path, place, fails):
+def _two_rules(gds, tmp_path, place, fails, adapter="ihp_cupillar"):
     """Which of IXN.b and IXN.e fail in one of the three places they run."""
     die = _boundary("U1", 0, 0, 500, 500)
     if place == "unclaimed":
@@ -564,7 +569,7 @@ def _two_rules(gds, tmp_path, place, fails):
     methods = _write_sidecars(gds, [die], {"m": dict(COARSE, dies=["U1"])})
     ending = {"assembly": "", "method": ".m", "unclaimed": ".unclaimed"}[place]
     found = _checked(gds, tmp_path / "run", 1 if fails else 0,
-                     interconnect_adapter=None if place == "method" else "ihp_cupillar",
+                     interconnect_adapter=None if place == "method" else adapter,
                      interconnect_methods=None if place == "assembly" else methods)
     assert all(rule.endswith(ending) for rule in found), sorted(found)
     return {rule[:len(rule) - len(ending)] for rule in found}
@@ -577,6 +582,29 @@ def test_pitch_is_measured_between_centres(tmp_path, case, place):
     gds = tmp_path / "pitch.gds"
     _pitch_layout(gds, [outline(size, 200, 200), outline(size, 200 + dx, 200 + dy)])
     assert _two_rules(gds, tmp_path, place, bool(rules)) == rules
+
+
+@pytest.mark.parametrize("degrees, short", _OBLIQUE)
+def test_circles_keep_their_distance_in_any_direction(tmp_path, degrees, short):
+    turn = math.radians(degrees)
+    gds = tmp_path / "oblique.gds"
+    _pitch_layout(gds, [_circle(35, 200, 200),
+                        _circle(35, 200 + (75 - short) * math.cos(turn),
+                                200 + (75 - short) * math.sin(turn))])
+    rules = {"IXN.b", "IXN.e"} if short else set()
+    assert _two_rules(gds, tmp_path, "assembly", bool(rules)) == rules
+
+
+@pytest.mark.parametrize("short", [0.0, 0.05])
+@pytest.mark.parametrize("adapter", INTERCONNECT_IDS)
+def test_openings_of_the_stated_size_pass_at_the_stated_pitch(tmp_path, adapter, short):
+    """Each adapter of the ADK, by its own numbers."""
+    own = parse_interconnect_overrides(resolve_adapter(adapter).value)
+    gds = tmp_path / "nominal.gds"
+    _pitch_layout(gds, [_circle(own["IXN_pad_size"], x, 200)
+                        for x in (200, 200 + own["IXN_pitch"] - short)])
+    found = _two_rules(gds, tmp_path, "assembly", bool(short), adapter)
+    assert ("IXN.e" in found) == bool(short), sorted(found)
 
 
 def _octagon(size, x, y):
@@ -602,6 +630,7 @@ _TOUCHING_CASES = {
     "circles-1um": (_circle, 35, [(1, 0)], True),
     "circles-10um": (_circle, 35, [(10, 0)], True),
     "circles-oblique": (_circle, 35, [(7, 3)], True),
+    "circles-edge-to-edge": (_circle, 35, [(35, 0)], True),
     "circles-diagonal": (_circle, 35, [(5, 5)], True),
     "four-squares": (_square, 35, [(35, 0), (0, 35), (35, 35)], True),
     "squares-turned-45-overlap": (_turned(_square, 45), 35, [(10, 10)], True),

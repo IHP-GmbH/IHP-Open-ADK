@@ -76,10 +76,14 @@ which of the three outcomes happened.
 Flags:
 
 - `--path` (required): input GDS/OAS file.
-- `--interposer-adapter` (required): shortname resolved against
-  `pdk_adapters/interposer/<name>.drc`, or an absolute path to a `.drc`.
-- `--interconnect-adapter`: optional shortname (`pdk_adapters/interconnect/<name>.drc`)
-  or absolute path; adds the bump-to-bump pitch/spacing axis (IXN rules).
+- `--interposer-adapter` (required): the id of a registered interposer adapter,
+  such as `intm4tm2`. A path is refused. For an adapter of your own, see
+  [An adapter outside this repository](../pdk_adapters/README.md#an-adapter-outside-this-repository).
+- `--interconnect-adapter`: optional id of a registered interconnect adapter,
+  such as `ihp_cupillar`; adds the bump-to-bump pitch/spacing axis (IXN rules).
+  A path is refused here too.
+- `--list-adapters`: print the registered ids, the adapter file of each and the
+  registry file that names it, then exit. Needs no other flag.
 - `--interconnect-methods`: optional `<gds-stem>.ixn_methods.json`; scopes the
   IXN checks per method. Requires the boundary manifest.
 - `--manifest`: boundary manifest sidecar; auto-discovered as
@@ -91,8 +95,8 @@ Flags:
 - `--topcell`: top cell name (auto-detected if omitted).
 - `--run_dir`: output directory (default: timestamped subdir in cwd).
 - `--report`: explicit report path (overrides default naming).
-- `--threads`: threads per KLayout invocation (default: 4).
-- `--run_mode`: `tiling` (default), `deep`, or `flat`.
+- `--threads` and `--run_mode`: accepted for older calls. They have no effect: the
+  check always runs flat.
 
 ## Macros (boundary viewer)
 
