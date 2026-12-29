@@ -15,7 +15,7 @@ the words of three descriptions; no rule value changes.
 - `ASM.b` reports two dies that share an edge, turned dies too. It used to read
   them as one outline and found nothing; dies that meet at a corner were found.
 - `ASM.b` measures each pair of dies. It no longer reports a narrow slot or notch
-  in the outline of one die.
+  in the outline of one die. It finds two sharp corners that come too near.
 - `IXN.b` (also per method and `.unclaimed`) reports openings that touch or
   overlap. They reach the deck as one polygon, and it found nothing. A single
   opening that is longer than it is wide, has an inward corner, or is twice as

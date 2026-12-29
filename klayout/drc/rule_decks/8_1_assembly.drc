@@ -27,19 +27,23 @@ asm_a.forget
 # and misses the distances between them, and `space` also reports a slot in one
 # die's own outline. The 2 dbu find turned dies that touch, where rounding to
 # the grid leaves a gap or an overlap below 1 dbu. Where two dies overlap is
-# ASM.a's.
+# ASM.a's. Edges at any angle count (KLayout's default leaves out those at 90
+# degrees or more, so two sharp corners), but not where dies cross.
 logger.info('ADK: ASM.b')
 asm_b_value = drc_rules['ASM_b'].to_f
 asm_b_message = "ASM.b : Min. chiplet-to-chiplet spacing is #{asm_b_value} um"
 name_adk_number.call('ASM_b', asm_b_message)
 asm_b_dbu = (asm_b_value / dbu).round
-outlines = chiplet_boundary.data.each.map { |outline| RBA::Region.new(outline) }
 asm_b_gaps = RBA::EdgePairs.new
 asm_b_touch = polygon_layer
+# KLayout's own regions: the pairs grow with the square of the dies, and layers of
+# the deck take about 3 ms for each pair.
+outlines = chiplet_boundary.data.each.map { |outline| RBA::Region.new(outline) }
 outlines.combination(2) do |one, other|
-  asm_b_gaps += one.separation_check(other, asm_b_dbu, false, RBA::Region::Euclidian)
-  next unless (one & other).is_empty?
-  (one.sized(2) & other).each { |contact| asm_b_touch.insert(contact) }
+  apart = (one & other).is_empty?
+  asm_b_gaps.insert(one.separation_check(
+    other, asm_b_dbu, false, RBA::Region::Euclidian, apart ? 180 : 90))
+  asm_b_touch.data.insert(one.sized(2) & other) if apart
 end
 asm_b = DRC::DRCLayer.new(self, asm_b_gaps)
 asm_b.output('ASM.b', asm_b_message)
