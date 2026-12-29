@@ -55,8 +55,8 @@ def two_bumps(tmp_path):
 def run(two_bumps, tmp_path, monkeypatch):
     """Run the check on ``two_bumps``: with a bump adapter that sets
     ``numbers``, or with none; with a per-method file that gives ``method`` to
-    the die; with one more line in either adapter."""
-    def _run(numbers=None, method=None, interposer_line="", bump_line=""):
+    the die; with one more line in either adapter; with another runner."""
+    def _run(numbers=None, method=None, interposer_line="", bump_line="", runner=RUNNER):
         interposer = tmp_path / "my_interposer.drc"
         interposer.write_text(f"{interposer_line}\n{TEST_ADAPTER.read_text()}")
         bumps = write_bump_adapter(tmp_path / "my_bumps.drc", numbers or {}, bump_line)
@@ -64,7 +64,7 @@ def run(two_bumps, tmp_path, monkeypatch):
         layer.parent.mkdir(parents=True)
         write_registry(layer, {"my_interposer": interposer, "my_bumps": bumps})
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-        command = [sys.executable, str(RUNNER), "--path", str(two_bumps),
+        command = [sys.executable, str(runner), "--path", str(two_bumps),
                    "--interposer-adapter", "my_interposer",
                    "--run_dir", str(tmp_path / "run"),
                    "--report", str(tmp_path / "report.lyrdb")]
@@ -271,15 +271,14 @@ def test_a_bump_adapter_that_sets_a_rule_value_counts(run, tmp_path):
 
 
 @pytest.mark.parametrize("key", sorted(RULE_TEXTS))
-def test_a_rule_value_the_adk_does_not_state_stops_the_run(run, tmp_path, monkeypatch, key):
+def test_a_rule_value_the_adk_does_not_state_stops_the_run(run, tmp_path, key):
     tree = tmp_path / "adk"
     shutil.copytree(ADK_ROOT, tree, ignore=shutil.ignore_patterns(".git", "tests", "docs"))
     table = tree / "config" / "rule_params.json"
     data = json.loads(table.read_text())
     del data["rules"][key]
     table.write_text(json.dumps(data))
-    monkeypatch.setattr(sys.modules[__name__], "RUNNER", tree / "klayout" / "drc" / "run_drc.py")
-    code, printed = run(OWN)
+    code, printed = run(OWN, runner=tree / "klayout" / "drc" / "run_drc.py")
     assert code == 2, printed
     assert f"ADK rule parameters have no '{key}'" in printed
 

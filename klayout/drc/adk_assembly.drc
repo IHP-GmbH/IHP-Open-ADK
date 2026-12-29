@@ -21,14 +21,6 @@ end
 $stdout.sync = true
 
 #------------------------------------------------------------------------------
-# KLayout runtime defaults. Nothing reads $run_mode or $threads; they stay for
-# callers that set them.
-#------------------------------------------------------------------------------
-$run_mode = 'tiling' if $run_mode.nil?
-$threads  = 4 if $threads.nil?
-$verbose  = false if $verbose.nil?
-
-#------------------------------------------------------------------------------
 # Input layout (batch mode via -rd input=<path>)
 #------------------------------------------------------------------------------
 if $input

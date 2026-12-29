@@ -72,6 +72,10 @@ def write_registry(path, adapters, **more):
     return path
 
 
+#: The interconnect adapters the ADK ships.
+INTERCONNECT_IDS = tuple(sorted(
+    p.stem for p in (ADK_ROOT / "pdk_adapters" / "interconnect").glob("*.drc")))
+
 #: What an interconnect adapter has to state.
 BUMP_NUMBERS = {"IXN_spacing": 40.0, "IXN_pitch": 75.0, "IXN_pad_size": 35.0}
 
