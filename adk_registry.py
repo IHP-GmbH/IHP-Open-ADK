@@ -52,9 +52,10 @@ CLI wrapper maps them:
 
 * :class:`IdLookupError`      -> ``1`` (caller: unknown id, malformed id, or a
                                  path where an id is required).
-* :class:`RegistrySourceError`-> ``5`` (a registry that is absent, unreadable,
-                                 malformed, or maps a root to a non-directory:
-                                 a source that cannot be used).
+* :class:`RegistrySourceError`-> ``5`` (a registry that is absent, unreadable or
+                                 malformed, a malformed id in it included, or
+                                 that maps a root to a non-directory or an
+                                 adapter to no readable file).
 * :class:`RegistryVersionError`-> ``6`` (a registry declares a major this code
                                  must not read).
 
@@ -67,6 +68,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
@@ -142,9 +144,10 @@ class IdLookupError(RegistryError):
 
 
 class RegistrySourceError(RegistryError):
-    """The registry is unusable as a source: absent (when required),
-    unreadable, malformed, or it maps a root to something that is not a
-    directory. A CLI boundary maps this to exit ``5``."""
+    """The registry, or a target it names, is unusable: the registry file is
+    absent (when required), unreadable or malformed, or it maps a root to
+    something that is not a directory. A CLI boundary maps this to exit
+    ``5``."""
 
 
 class AdapterFileError(RegistrySourceError):
@@ -153,13 +156,13 @@ class AdapterFileError(RegistrySourceError):
     without it; any other :class:`RegistrySourceError` must stop it."""
 
     def __init__(self, adapter_id: str, path: Path, source: Path,
-                 unreadable: Optional[str] = None):
+                 read_error: Optional[str] = None):
         self.adapter_id = adapter_id
         self.path = path
         self.source = source
         #: Why the file cannot be read, or None when there is no file.
-        self.unreadable = unreadable
-        fault = (f"cannot be read: {unreadable}" if unreadable
+        self.read_error = read_error
+        fault = (f"cannot be read: {read_error}" if read_error
                  else "is not a file")
         super().__init__(f"adapter {adapter_id!r} maps to {path}, which "
                          f"{fault} (registry: {source}).")
@@ -294,13 +297,23 @@ def _check_major(data: dict, path: Path) -> None:
         )
 
 
+def _is_file(path: Path) -> bool:
+    """Whether there is a file at ``path``. Raises OSError where that cannot be
+    told, as in a folder that may not be read; ``Path.is_file`` does not do so
+    in every Python version."""
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
 def _load_one(path: Path, required: bool) -> Optional[dict]:
     """Load one registry file, or None when an optional layer is absent."""
-    if not path.is_file():
-        if required:
-            raise RegistrySourceError(f"registry file not found: {path}")
-        return None
     try:
+        if not _is_file(path):
+            if required:
+                raise RegistrySourceError(f"registry file not found: {path}")
+            return None
         text = path.read_text(encoding="utf-8")
         data = json.loads(text)
     except OSError as exc:
@@ -375,7 +388,8 @@ def _to_path(value: str, source: Path) -> Path:
     p = Path(value)
     if not p.is_absolute():
         p = source.parent / p
-    return p.resolve()
+    # Not Path.resolve(), which raises on a link that points at itself.
+    return Path(os.path.realpath(p))
 
 
 def _resolve(namespace: str, id_: str) -> Resolution:
@@ -415,18 +429,21 @@ def resolve_root(root_id: str) -> Resolution:
 def resolve_adapter(adapter_id: str) -> Resolution:
     """Resolve an ``adapter`` id to a vetted ``.drc`` file.
 
-    A known id whose file is missing, or lies in a folder that may not be
-    read, is an :class:`AdapterFileError` (exit ``5``); an unknown id is an
+    A known id whose file is missing or cannot be read is an
+    :class:`AdapterFileError` (exit ``5``); an unknown id is an
     :class:`IdLookupError` (exit ``1``).
     """
     res = _resolve("adapter", adapter_id)
     try:
-        there = res.value.is_file()
+        there = _is_file(res.value)
     except OSError as exc:
         raise AdapterFileError(adapter_id, res.value, res.source,
                                (exc.strerror or str(exc)).lower()) from exc
     if not there:
         raise AdapterFileError(adapter_id, res.value, res.source)
+    if not os.access(res.value, os.R_OK):
+        raise AdapterFileError(adapter_id, res.value, res.source,
+                               "permission denied")
     return res
 
 

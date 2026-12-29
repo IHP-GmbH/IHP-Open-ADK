@@ -74,7 +74,8 @@ construction a subset of the registry table's vetted values.
 
 Exit codes at a consumer boundary come from `adk_registry.exit_code_for`:
 unknown or malformed id (and a path where an id belongs) is `1`, an unusable
-registry is `5`, a registry declaring an unreadable major is `6`.
+registry is `5` (a malformed id in the file makes it one), a registry declaring
+an unreadable major is `6`.
 
 ## Registry layers
 
@@ -94,8 +95,8 @@ consumers log it, so which registry answered is never silent.
 sources.
 
 A registry file that is broken as a whole stops every consumer. An entry whose
-own file is gone, or lies in a folder that may not be read, stops only a run that
-selects it; any other DRC run names the entry in one line and leaves it out.
+own file is gone or cannot be read stops only a run that selects it; any other DRC
+run names the entry in one line and leaves it out.
 
 ## Migration: the path form is gone
 

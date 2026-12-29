@@ -10,6 +10,7 @@ allowed files is the last guard before an adapter is run as code.
 
 import json
 import logging
+import os
 import shutil
 import subprocess
 import sys
@@ -29,19 +30,18 @@ BUILTIN_IDS = {"intm4tm2", "ihp_cupillar", "ihp_sbump", "vendorx_microbump"}
 
 @pytest.fixture
 def user_registry(monkeypatch, tmp_path):
-    """The user's registry file, in ~/.config, with no other layer set. Call it
-    with the adapters table, or with the text of the whole file."""
+    """The user's registry file, with no other layer set. Call it with the
+    adapters table, or with the bytes of the whole file."""
     monkeypatch.delenv("ADK_REGISTRY_DIR", raising=False)
-    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    path = tmp_path / "home" / ".config" / "adk-tools" / "registry.json"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    path = tmp_path / "config" / "adk-tools" / "registry.json"
     path.parent.mkdir(parents=True)
 
     def write(content):
         if isinstance(content, dict):
             content = json.dumps({"schema": "adk-registry", "version": "1.0",
-                                  "adapters": content})
-        path.write_bytes(content.encode("latin-1"))
+                                  "adapters": content}).encode()
+        path.write_bytes(content)
         return path
 
     return write
@@ -67,25 +67,22 @@ def _assembly_drc(tmp_path, interposer, interconnect=None):
         manifest_path=manifest, interconnect_adapter_path=interconnect)
 
 
-@pytest.fixture
-def closed_file(tmp_path):
-    """An adapter file in a folder that may not be read."""
+@pytest.fixture(params=["folder", "file"])
+def closed_file(request, tmp_path):
+    """An adapter file that may not be read, or in a folder that may not."""
     folder = tmp_path / "closed"
     folder.mkdir()
     path = folder / "my_bumps.drc"
     path.write_text("")
-    folder.chmod(0)
+    closed = folder if request.param == "folder" else path
+    closed.chmod(0)
     try:
-        try:
-            path.is_file()
-        except PermissionError:
-            pass
-        else:
-            pytest.skip("this user may read every folder (root), so no folder "
-                        "can be closed to them")
+        if os.access(path, os.R_OK):
+            pytest.skip("this user may read every file (root), so none can be "
+                        "closed to them")
         yield path
     finally:
-        folder.chmod(0o700)
+        closed.chmod(0o700)
 
 
 def _cli(*args):
@@ -110,7 +107,7 @@ def test_a_missing_file_does_not_stop_a_run_without_it(
         f"(registry: {registry}). This run does not use it."]
 
 
-def test_a_closed_folder_does_not_stop_a_run_without_it(
+def test_a_closed_file_does_not_stop_a_run_without_it(
         user_registry, deck_spawns, tmp_path, caplog, closed_file):
     registry = user_registry({"my_bumps": str(closed_file)})
     with caplog.at_level(logging.WARNING):
@@ -122,7 +119,7 @@ def test_a_closed_folder_does_not_stop_a_run_without_it(
         f"use it."]
 
 
-def test_selecting_a_file_in_a_closed_folder_exits_5(
+def test_selecting_a_closed_file_exits_5(
         user_registry, tmp_path, closed_file):
     registry = user_registry({"my_bumps": str(closed_file)})
     proc = _cli("--path", tmp_path / "x.gds", "--run_dir", tmp_path / "run",
@@ -145,87 +142,115 @@ def test_selecting_the_missing_file_exits_5(user_registry, tmp_path, flag):
 
 @pytest.mark.parametrize("axis", ["interposer", "interconnect"])
 def test_the_guard_still_refuses_what_no_entry_resolves(
-        user_registry, deck_spawns, tmp_path, axis):
-    """Beside a missing entry: a real file that no registry names, and the path
-    of the missing entry itself, are refused before the deck starts."""
+        user_registry, deck_spawns, tmp_path, caplog, axis):
+    """Beside a missing entry: a real file that no registry names (exit 1), and
+    the path of the missing entry itself (exit 5, and not called unused), are
+    refused before the deck starts."""
     gone = tmp_path / "gone.drc"
     user_registry({"my_bumps": str(gone)})
     planted = tmp_path / "planted.drc"
     planted.write_text("chiplet_attachment_input = polygons(999, 0)\n")
     shipped = run_drc.resolve_adapter("intm4tm2")
-    for path in (planted, gone):
+    for path, error in ((planted, adk_registry.IdLookupError),
+                        (gone, adk_registry.AdapterFileError)):
         pair = (path, None) if axis == "interposer" else (shipped, str(path))
-        with pytest.raises(adk_registry.IdLookupError):
+        with pytest.raises(error):
             _assembly_drc(tmp_path, *pair)
     assert deck_spawns == []
+    assert "This run does not use it" not in caplog.text
+
+
+def test_a_link_that_points_at_itself_does_not_stop_a_run_without_it(
+        user_registry, deck_spawns, tmp_path, caplog):
+    loop = tmp_path / "loop.drc"
+    loop.symlink_to(loop)
+    user_registry({"my_bumps": str(loop)})
+    _assembly_drc(tmp_path, run_drc.resolve_adapter("intm4tm2"))
+    assert len(deck_spawns) == 1
+    assert "Registered adapter 'my_bumps' is left out" in caplog.text
+
+
+def _listed(capsys):
+    assert run_drc.list_adapters() == 0
+    out = capsys.readouterr().out
+    rows = {line.split("\t")[0]: line for line in out.splitlines()}
+    assert BUILTIN_IDS <= set(rows)
+    return rows
+
+
+def test_the_list_marks_a_missing_file_and_goes_on(
+        user_registry, tmp_path, capsys):
+    gone = tmp_path / "gone.drc"
+    registry = user_registry({"my_bumps": str(gone)})
+    assert _listed(capsys)["my_bumps"] == (
+        f"my_bumps\tFILE MISSING: {gone}\t(registry: {registry})")
+
+
+def test_the_list_marks_a_closed_file_and_goes_on(
+        user_registry, closed_file, capsys):
+    registry = user_registry({"my_bumps": str(closed_file)})
+    assert _listed(capsys)["my_bumps"] == (
+        f"my_bumps\tCANNOT BE READ: {closed_file}\t(registry: {registry})")
 
 
 # --- a registry file that is broken as a whole ------------------------------ #
+_HEAD = b'{"schema": "adk-registry", "version": "1.0", '
+_NOT_AN_ID = ("is not a valid id: use letters, digits, '_', '.' and '-', and "
+              "start with a letter, a digit or '_'.")
+#: The file, the exit code and what the message says after the file's name.
 BROKEN = {
-    "not JSON": ("{,", 5),
-    "another schema": ('{"schema": "x", "version": "1.0"}', 5),
-    "adapters is a list":
-        ('{"schema": "adk-registry", "version": "1.0", "adapters": []}', 5),
-    "not UTF-8": ('{"schema": "adk-registry", "version": "1.0", "_": "\xff"}', 5),
-    "a path as an id": ('{"schema": "adk-registry", "version": "1.0", '
-                        '"adapters": {"my/bumps": "/work/my_bumps.drc"}}', 5),
-    "a later major": ('{"schema": "adk-registry", "version": "2.0"}', 6),
+    "not JSON": (b"{,", 5, "registry is not valid JSON: "),
+    "another schema": (b'{"schema": "x", "version": "1.0"}', 5,
+                       "not an adk-registry"),
+    "adapters is a list": (_HEAD + b'"adapters": []}', 5,
+                           "'adapters' must be a JSON object"),
+    "not UTF-8": (_HEAD + b"\xff}", 5,
+                  f"registry is not UTF-8 text: invalid byte at position {len(_HEAD)}"),
+    "a path as an id": (_HEAD + b'"adapters": {"my/bumps": "/work/b.drc"}}', 5,
+                        f"adapters['my/bumps'] {_NOT_AN_ID}"),
+    "a path as a root's id": (_HEAD + b'"roots": {"my/root": "/work"}}', 5,
+                              f"roots['my/root'] {_NOT_AN_ID}"),
+    "a later major": (b'{"schema": "adk-registry", "version": "2.0"}', 6,
+                      "registry declares major 2"),
 }
 
 
-@pytest.mark.parametrize("text, code", BROKEN.values(), ids=BROKEN.keys())
-def test_a_broken_registry_file_stops_the_run(
-        user_registry, deck_spawns, tmp_path, text, code):
+@pytest.mark.parametrize("content, code, words", BROKEN.values(), ids=BROKEN)
+def test_a_broken_registry_file_stops_run_and_list(
+        user_registry, deck_spawns, tmp_path, capsys, content, code, words):
     shipped = run_drc.resolve_adapter("intm4tm2")
-    user_registry(text)
+    registry = user_registry(content)
     with pytest.raises(adk_registry.RegistryError) as exc:
         _assembly_drc(tmp_path, shipped)
     assert adk_registry.exit_code_for(exc.value) == code
+    assert str(exc.value).startswith(f"{registry}: {words}")
     assert deck_spawns == []
 
+    assert run_drc.list_adapters() == code
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    assert printed.err == f"Cannot list the adapters. {exc.value}\n"
 
-@pytest.mark.parametrize("text, code", BROKEN.values(), ids=BROKEN.keys())
-def test_the_list_names_the_broken_registry_file(user_registry, text, code):
-    registry = user_registry(text)
+
+def test_a_closed_registry_folder_stops_run_and_list(user_registry, capsys):
+    folder = user_registry({}).parent
+    folder.chmod(0)
+    try:
+        if os.access(folder, os.R_OK):
+            pytest.skip("this user may read every file (root), so none can be "
+                        "closed to them")
+        with pytest.raises(adk_registry.RegistrySourceError, match="cannot read"):
+            adk_registry.resolve_adapter("intm4tm2")
+        assert run_drc.list_adapters() == 5
+    finally:
+        folder.chmod(0o700)
+
+
+def test_the_command_line_passes_the_lists_exit_code_on(user_registry):
+    user_registry(b"{,")
     proc = _cli("--list-adapters")
-    assert proc.returncode == code, proc.stderr
-    assert proc.stdout == ""
-    assert proc.stderr.startswith(f"Cannot list the adapters. {registry}: ")
-    assert proc.stderr.count("\n") == 1, proc.stderr
-
-
-@pytest.mark.parametrize("case, words", [
-    ("not UTF-8", "registry is not UTF-8 text: invalid byte at position "
-                  + str(BROKEN["not UTF-8"][0].index("\xff"))),
-    ("a path as an id",
-     "adapters['my/bumps'] is not a valid id: use letters, digits, '_', '.' "
-     "and '-', and start with a letter, a digit or '_'."),
-])
-def test_the_message_says_where_the_registry_file_is_wrong(
-        user_registry, case, words):
-    registry = user_registry(BROKEN[case][0])
-    with pytest.raises(adk_registry.RegistrySourceError) as exc:
-        adk_registry.available("adapter")
-    assert str(exc.value) == f"{registry}: {words}"
-
-
-def test_the_list_marks_a_file_in_a_closed_folder(user_registry, closed_file):
-    registry = user_registry({"my_bumps": str(closed_file)})
-    proc = _cli("--list-adapters")
-    assert proc.returncode == 0, proc.stderr
-    assert (f"my_bumps\tCANNOT BE READ: {closed_file}\t(registry: {registry})"
-            in proc.stdout.splitlines())
-
-
-def test_the_list_marks_a_missing_file_and_goes_on(user_registry, tmp_path):
-    gone = tmp_path / "gone.drc"
-    registry = user_registry({"my_bumps": str(gone)})
-    proc = _cli("--list-adapters")
-    assert proc.returncode == 0, proc.stderr
-    rows = {line.split("\t")[0]: line for line in proc.stdout.splitlines()}
-    assert set(rows) == BUILTIN_IDS | {"my_bumps"}
-    assert rows["my_bumps"] == (
-        f"my_bumps\tFILE MISSING: {gone}\t(registry: {registry})")
+    assert proc.returncode == 5, proc.stderr
+    assert proc.stderr.startswith("Cannot list the adapters. ")
 
 
 # --- the same with the deck itself ------------------------------------------ #

@@ -72,18 +72,19 @@ the words of two descriptions; no rule value changes.
 - The reader of the pillar manifest moved to `openroad/pillar_manifest.py`;
   `checks/pads_vs_pillars.py` uses it and keeps its function and its messages.
 - `run_drc.py` runs on when a registry of yours names an adapter whose file is
-  gone, or lies in a folder you may not read, and the run does not use it: one
-  line names the entry that was left out. Such an entry used to stop every run,
-  with the shipped adapters too. Selecting it still ends with exit 5.
-- `run_drc.py --list-adapters` marks an entry whose file is gone or cannot be
-  read, and goes on. For a registry file that is broken as a whole it says which
-  file and where, and exits 5 (6 for a version it does not read). It used to end
-  in a traceback.
-- CHANGED EXIT CODE: a registry with an id of a wrong form, such as `my/bumps`,
-  is a broken registry: exit 5, with the file named. `run_drc.py` used to exit 1,
-  its code for findings too. Every reader of the registry now refuses such a
-  file, also when it asks for another id. A registry file that is not UTF-8 text
-  is exit 5 as well; it used to end in a traceback.
+  gone or cannot be read, and the run does not use it: one line names the entry
+  that was left out. A missing file used to stop every run, with the shipped
+  adapters too. Selecting such an entry ends with exit 5.
+- `run_drc.py --list-adapters` marks such an entry and goes on. For a registry
+  file that is broken as a whole it says which file and where, and exits 5 (6 for
+  a version it does not read). It used to end in a traceback. A registry file that
+  is not UTF-8 text, or lies in a folder you may not read, is exit 5 in a DRC run
+  too; that was a traceback as well.
+- CHANGED EXIT CODE: an id of a wrong form in a registry file, such as
+  `my/bumps`, makes the whole file broken: exit 5, with the file named. For one
+  among the adapters `run_drc.py` used to exit 1, its code for findings too.
+  Every reader of the registry now refuses such a file, also when the id is among
+  the roots or interpreters, or when it asks for another id.
 - BREAKING: `chiplet2dbx.py` refuses a `gds_origin` die exported without
   `--views` unless `--contract REF=DIR` gives its die contract (in the API,
   `die_boxes=`). A command line or caller that exported such a die before

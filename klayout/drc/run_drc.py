@@ -19,7 +19,7 @@ import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Union
+from typing import Dict, List, Optional, Set, Tuple, Union
 
 import klayout.db
 
@@ -240,24 +240,29 @@ def resolve_interconnect_adapter(adapter_id: str) -> str:
     return str(res.value)
 
 
-def allowed_adapter_files() -> Set[str]:
-    """The files the deck may run: one per registered adapter id.
+def _registered_adapter_files() -> Tuple[
+        Set[str], Dict[str, adk_registry.AdapterFileError]]:
+    """The files the deck may run, one per registered adapter id, and by path
+    the entries whose own file cannot be resolved.
 
-    An entry whose own file cannot be resolved is left out, with one line that
-    names it, so that it does not stop a run that does not use it. Nothing else
-    is caught: a registry that is broken as a whole must stop the run.
+    Only that fault is caught: a registry that is broken as a whole must stop
+    the run.
     """
-    allowed = set()
+    allowed, left_out = set(), {}
     for adapter_id in adk_registry.available("adapter"):
         try:
             allowed.add(str(adk_registry.resolve_adapter(adapter_id).value))
         except adk_registry.AdapterFileError as exc:
-            fault = (f"{exc.path} cannot be read, {exc.unreadable}"
-                     if exc.unreadable else f"there is no file at {exc.path}")
-            logging.warning(
-                "Registered adapter %r is left out: %s (registry: %s). "
-                "This run does not use it.", exc.adapter_id, fault, exc.source)
-    return allowed
+            left_out[str(exc.path)] = exc
+    return allowed, left_out
+
+
+def _name_left_out(entry: adk_registry.AdapterFileError) -> None:
+    fault = (f"{entry.path} cannot be read, {entry.read_error}"
+             if entry.read_error else f"there is no file at {entry.path}")
+    logging.warning(
+        "Registered adapter %r is left out: %s (registry: %s). "
+        "This run does not use it.", entry.adapter_id, fault, entry.source)
 
 
 def list_adapters() -> int:
@@ -272,7 +277,7 @@ def list_adapters() -> int:
                 res = adk_registry.resolve_adapter(adapter_id)
                 deck, source = str(res.value), res.source
             except adk_registry.AdapterFileError as exc:
-                mark = "CANNOT BE READ" if exc.unreadable else "FILE MISSING"
+                mark = "CANNOT BE READ" if exc.read_error else "FILE MISSING"
                 deck, source = f"{mark}: {exc.path}", exc.source
             print(f"{adapter_id}\t{deck}\t(registry: {source})")
     except adk_registry.RegistryError as exc:
@@ -461,10 +466,12 @@ def run_assembly_drc(layout_path: str, adapter_path: str, topcell: str,
     Returns the path to the generated .lyrdb report.
     """
     if not unvetted_ok:
-        vetted = allowed_adapter_files()
+        vetted, left_out = _registered_adapter_files()
         for axis, candidate in (("interposer", adapter_path),
                                 ("interconnect", interconnect_adapter_path)):
             if candidate is not None and str(candidate) not in vetted:
+                if str(candidate) in left_out:
+                    raise left_out[str(candidate)]
                 raise adk_registry.IdLookupError(
                     f"{axis} adapter path {str(candidate)!r} is not a "
                     f"registry-resolved adapter; run_assembly_drc runs only "
@@ -472,6 +479,8 @@ def run_assembly_drc(layout_path: str, adapter_path: str, topcell: str,
                     f"(adk_registry.resolve_adapter) or, in a trusted context, "
                     f"pass unvetted_ok=True."
                 )
+        for entry in left_out.values():
+            _name_left_out(entry)
 
     drc_script = str(_ADK_ROOT / "klayout" / "drc" / "adk_assembly.drc")
     layout_stem = Path(layout_path).stem
