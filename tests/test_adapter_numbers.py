@@ -126,7 +126,7 @@ def test_a_missing_number_stops_the_deck(run, tmp_path, missing):
 @pytest.mark.parametrize("key, value, shown", [
     ("IXN_spacing", "nil", "nil"), ("IXN_spacing", "'wide'", '"wide"'),
     ("IXN_spacing", "0", "0"), ("IXN_spacing", "-5.0", "-5.0"),
-    ("IXN_spacing", "0.0 / 0.0", "NaN"),
+    ("IXN_spacing", "0.0 / 0.0", "NaN"), ("IXN_spacing", "1.0 / 0.0", "Infinity"),
     ("IXN_pitch", "nil", "nil"), ("IXN_pad_size", "nil", "nil")])
 def test_an_unusable_number_stops_the_deck(run, tmp_path, key, value, shown):
     code, printed = run({**OWN, key: value})

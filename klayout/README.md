@@ -12,7 +12,8 @@ manifest migration; see `config/layers.json` (marked LEGACY).
 ## DRC deck
 
 - `drc/adk_assembly.drc`: top-level wrapper. Interposer-agnostic. It loads the
-  shared registries (`config/layers.json` and `config/rule_params.json`), reads the boundary manifest passed as
+  shared registries (`config/layers.json` and `config/rule_params.json`), reads
+  the boundary manifest passed as
   `-rd manifest=<path>` (required unless `legacy_exchange0` is set), and selects
   a required interposer adapter (`-rd adapter=<path>`) plus an optional
   interconnect adapter and per-method interconnect file. It validates that the
