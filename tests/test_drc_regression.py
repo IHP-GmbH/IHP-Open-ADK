@@ -19,7 +19,8 @@ import klayout.db as kdb
 import klayout.rdb as rdb
 import pytest
 
-from conftest import _emit
+from adk_rule_params import load_rule_params
+from conftest import _emit, write_registry
 from run_drc import SUPPORTED_MANIFEST_VERSION, get_rules_with_violations
 
 ADK_ROOT = Path(__file__).resolve().parents[1]
@@ -142,12 +143,25 @@ WIDE_SLOT = [(0, 0), (0, 1000000), (100000, 1000000), (100000, 300000),
     ([SLOTTED, _box(1200000, 0, 1700000, 500000)], set()),
     ([SLOTTED, _box(1199999, 0, 1699999, 500000)], {"ASM.b"}),
     ([WIDE_SLOT, _box(250000, 450000, 750000, 950000)], {"ASM.b"}),
-], ids=["slot", "slot-at-the-limit", "slot-just-under", "die-in-the-slot"])
+    # Two sharp corners 33 um apart: no edge of one faces an edge of the other.
+    ([[(331060, 483193), (-173761, 275111), (267938, 632389)],
+      [(-194858, 249627), (-76009, -472473), (-511743, -139716)]], {"ASM.b"}),
+], ids=["slot", "slot-at-the-limit", "slot-just-under", "die-in-the-slot", "sharp-corners"])
 def test_asm_b_is_between_two_dies(test_adapter, tmp_path, outlines, expected):
     """A narrow slot in one die's own outline is no distance between dies."""
     gds = tmp_path / "outlines.gds"
     _emit_outlines(gds, outlines)
     assert _violations(gds, test_adapter, tmp_path / "run") == expected
+
+
+def test_one_die_still_lists_asm_b(test_adapter, tmp_path):
+    """No pair to measure, but a report without the rule reads as not checked."""
+    gds = tmp_path / "one.gds"
+    _emit_outlines(gds, [SLOTTED])
+    assert _violations(gds, test_adapter, tmp_path / "run") == set()
+    report = rdb.ReportDatabase("")
+    report.load(str(tmp_path / "run" / "report.lyrdb"))
+    assert "ASM.b" in {category.name() for category in report.each_category()}
 
 
 def _asm_b_values(run_dir):
@@ -226,7 +240,7 @@ def _random_die(rng, at):
 
 def test_asm_b_agrees_with_a_distance_computed_without_klayout(test_adapter, tmp_path):
     """40 pairs of random dies in one layout, each pair on a site of its own."""
-    limit, site = 200000, 5000
+    limit, site = round(1000 * load_rule_params(ADK_ROOT)["ASM_b"]), 5000
     rng = random.Random(27)  # has pairs that a square or a projected distance gets wrong
     outlines, too_near = [], set()
     pairs = 0
@@ -247,7 +261,7 @@ def test_asm_b_agrees_with_a_distance_computed_without_klayout(test_adapter, tmp
     _violations(gds, test_adapter, tmp_path / "run")
     boxes = [(value.edge_pair() if value.is_edge_pair() else value.polygon()).bbox()
              for value in _asm_b_values(tmp_path / "run")]
-    # A die reaches at most 850 um below its site.
+    # A turned die reaches less than 1000 um to the left of its site.
     marked = {(int((box.center().x + 1000) // site), int((box.center().y + 1000) // site))
               for box in boxes}
     assert marked == too_near
@@ -287,11 +301,7 @@ def test_runner_aborts_when_adapter_missing_required_input(
     )
     layer_dir = tmp_path / "registry_layer"
     layer_dir.mkdir()
-    (layer_dir / "registry.json").write_text(json.dumps({
-        "schema": "adk-registry",
-        "version": "1.0",
-        "adapters": {"broken_test_adapter": str(bad_adapter)},
-    }))
+    write_registry(layer_dir / "registry.json", {"broken_test_adapter": bad_adapter})
     env = dict(os.environ, ADK_REGISTRY_DIR=str(layer_dir))
 
     report = tmp_path / "report.lyrdb"

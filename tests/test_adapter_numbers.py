@@ -17,7 +17,7 @@ import klayout.db as kdb
 import pytest
 
 from adk_rule_params import load_rule_params
-from conftest import _write_manifest
+from conftest import ATTACHMENT_LAYER, _write_manifest, write_bump_adapter, write_registry
 from run_drc import EXIT_ENGINE, get_rules_with_violations
 
 ADK_ROOT = Path(__file__).resolve().parents[1]
@@ -30,7 +30,6 @@ pytestmark = [
         reason="klayout CLI not on PATH (runner shells `klayout -b`)"),
 ]
 
-ATTACHMENT_LAYER = (999, 0)  # must match test_interposer_adapter.drc
 TEST_ADAPTER = ADK_ROOT / "tests" / "fixtures" / "test_interposer_adapter.drc"
 OWN = {"IXN_spacing": "90.0", "IXN_pitch": "150.0", "IXN_pad_size": "60.0"}
 
@@ -56,21 +55,16 @@ def two_bumps(tmp_path):
 def run(two_bumps, tmp_path, monkeypatch):
     """Run the check on ``two_bumps``: with a bump adapter that sets
     ``numbers``, or with none; with a per-method file that gives ``method`` to
-    the die; with one more line in either adapter."""
-    def _run(numbers=None, method=None, interposer_line="", bump_line=""):
+    the die; with one more line in either adapter; with another runner."""
+    def _run(numbers=None, method=None, interposer_line="", bump_line="", runner=RUNNER):
         interposer = tmp_path / "my_interposer.drc"
         interposer.write_text(f"{interposer_line}\n{TEST_ADAPTER.read_text()}")
-        bumps = tmp_path / "my_bumps.drc"
-        bumps.write_text("".join(
-            f"interconnect_rules['{key}'] = {value}\n"
-            for key, value in (numbers or {}).items()) + bump_line)
+        bumps = write_bump_adapter(tmp_path / "my_bumps.drc", numbers or {}, bump_line)
         layer = tmp_path / "config" / "adk-tools" / "registry.json"
         layer.parent.mkdir(parents=True)
-        layer.write_text(json.dumps({
-            "schema": "adk-registry", "version": "1.0",
-            "adapters": {"my_interposer": str(interposer), "my_bumps": str(bumps)}}))
+        write_registry(layer, {"my_interposer": interposer, "my_bumps": bumps})
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-        command = [sys.executable, str(RUNNER), "--path", str(two_bumps),
+        command = [sys.executable, str(runner), "--path", str(two_bumps),
                    "--interposer-adapter", "my_interposer",
                    "--run_dir", str(tmp_path / "run"),
                    "--report", str(tmp_path / "report.lyrdb")]
@@ -282,17 +276,16 @@ def test_a_bump_adapter_that_sets_a_rule_value_counts(run, tmp_path):
 
 
 @pytest.mark.parametrize("key", sorted(RULE_TEXTS))
-def test_a_rule_value_the_adk_does_not_state_stops_the_run(
-        run, two_bumps, tmp_path, monkeypatch, key):
+def test_a_rule_value_the_adk_does_not_state_stops_the_run(run, two_bumps, tmp_path, key):
     tree = tmp_path / "adk"
     shutil.copytree(ADK_ROOT, tree, ignore=shutil.ignore_patterns(".git", "tests", "docs"))
     table = tree / "config" / "rule_params.json"
     data = json.loads(table.read_text())
     del data["rules"][key]
     table.write_text(json.dumps(data))
-    monkeypatch.setattr(sys.modules[__name__], "RUNNER", tree / "klayout" / "drc" / "run_drc.py")
     _put_the_die_in_a_cell(two_bumps)
-    code, printed = run(OWN, interposer_line=WIRE_BOND_PADS)
+    code, printed = run(OWN, interposer_line=WIRE_BOND_PADS,
+                        runner=tree / "klayout" / "drc" / "run_drc.py")
     assert code == 2, printed
     assert f"ADK rule parameters have no '{key}'" in printed
 

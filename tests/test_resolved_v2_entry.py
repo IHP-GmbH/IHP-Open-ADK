@@ -38,6 +38,7 @@ if str(BRIDGE_DIR) not in sys.path:
     sys.path.insert(0, str(BRIDGE_DIR))
 
 import resolved_v2_entry as entry  # noqa: E402
+from conftest import write_bump_adapter, write_registry  # noqa: E402
 import derive_attachment_sidecar as derive  # noqa: E402
 
 try:
@@ -328,14 +329,10 @@ def build_world(root, world=None, *, mutate_doc=None, mutate_carrier=None, mutat
     manifest_path.write_text(json.dumps(methods_manifest(mutate_manifest), indent=1))
     deck_path = adapters / "syn_interposer.drc"
     deck_path.write_text(deck)
-    (adapters / "syn_ixn.drc").write_text(
-        "interconnect_rules['IXN_spacing'] = 40.0\ninterconnect_rules['IXN_pitch'] = 75.0\n"
-        "interconnect_rules['IXN_pad_size'] = 35.0\n")
-    (registry / "registry.json").write_text(json.dumps({
-        "schema": "adk-registry", "version": "1.0",
-        "adapters": {"syn_interposer": str(deck_path), "syn_ixn": str(adapters / "syn_ixn.drc")},
-        "roots": {"INTERCONNECT_PDK": str(root / "ixn_pdk")},
-    }))
+    write_registry(registry / "registry.json",
+                   {"syn_interposer": deck_path,
+                    "syn_ixn": write_bump_adapter(adapters / "syn_ixn.drc")},
+                   roots={"INTERCONNECT_PDK": str(root / "ixn_pdk")})
     sidecar = {
         "schema": "adk-resolved-attachment", "version": "1.0.0",
         "document": "resolved.json", "dies_root": "../dies",
