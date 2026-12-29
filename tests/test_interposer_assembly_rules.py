@@ -113,8 +113,26 @@ def test_a_damaged_list_of_rules_is_said(tmp_path, monkeypatch, damage, reason):
         read_assembly_rules(_file(tmp_path))
     said = re.fullmatch(
         r"The ADK's list of the assembly rules, (\S+), cannot be read: (.*)\. This copy of the ADK "
-        r"is damaged\. Nothing was run\. Install the ADK again\.", str(caught.value))
+        r"is incomplete or damaged\. Nothing was run\. Install the ADK again\.", str(caught.value))
     assert said[1] == str(schema) and reason in (None, said[2])
+
+
+@pytest.mark.parametrize("damage, reason", [
+    (None, "No such file or directory"), ("def read_rules(", "was never closed"),
+    ("raise KeyError('x')\n", "'x'"), ("", "no attribute 'read_rules'"),
+    ("def read_rules(): pass\n", "no attribute 'RulesFileError'")])
+def test_a_missing_or_damaged_reader_is_said(tmp_path, monkeypatch, damage, reason):
+    reader = tmp_path / "technology_package_rules_file.py"
+    if damage is not None:
+        reader.write_text(damage)
+    monkeypatch.setattr(adk_rule_params, "RULES_READER", reader)
+    with pytest.raises(AssemblyRulesError) as caught:
+        read_assembly_rules(_file(tmp_path))
+    said = str(caught.value)
+    assert said.startswith(f"The ADK's reader of assembly rules files, {reader}, cannot be loaded: ")
+    assert reason in said
+    assert said.endswith(". This copy of the ADK is incomplete or damaged. Nothing was run. "
+                         "Install the ADK again.")
 
 
 def test_the_module_loads_alone_from_its_file(tmp_path):

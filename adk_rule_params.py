@@ -166,7 +166,12 @@ def _rules_reader() -> ModuleType:
     path and only when a file is read, so this module still loads alone from its own file."""
     spec = importlib.util.spec_from_file_location(RULES_READER.stem, RULES_READER)
     reader = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(reader)
+    try:
+        spec.loader.exec_module(reader)
+        reader.read_rules, reader.RulesFileError
+    except Exception as exc:  # what a damaged module raises when it is run is open
+        raise _incomplete("reader of assembly rules files", RULES_READER, "loaded",
+                          getattr(exc, "strerror", None) or exc) from exc
     return reader
 
 
@@ -178,11 +183,16 @@ def _rules_schema() -> Dict[str, Any]:
     except (OSError, ValueError, LookupError, TypeError) as exc:
         reason = getattr(exc, "strerror", None) or (
             exc if isinstance(exc, ValueError) else "it holds no list of rules")
-        raise AssemblyRulesError(
-            f"The ADK's list of the assembly rules, {RULE_PARAMS_SCHEMA}, cannot be read: "
-            f"{reason}. This copy of the ADK is damaged. Nothing was run. Install the ADK "
-            "again.") from exc
+        raise _incomplete("list of the assembly rules", RULE_PARAMS_SCHEMA, "read",
+                          reason) from exc
     return schema
+
+
+def _incomplete(what: str, file: Path, verb: str, reason: object) -> AssemblyRulesError:
+    """The refusal when a file of the ADK itself is missing or broken."""
+    return AssemblyRulesError(
+        f"The ADK's {what}, {file}, cannot be {verb}: {reason}. This copy of the ADK is "
+        "incomplete or damaged. Nothing was run. Install the ADK again.")
 
 
 def _adapter_lines(path: Union[str, Path]) -> List[str]:
