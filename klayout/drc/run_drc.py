@@ -240,6 +240,26 @@ def resolve_interconnect_adapter(adapter_id: str) -> str:
     return str(res.value)
 
 
+def allowed_adapter_files() -> Set[str]:
+    """The files the deck may run: one per registered adapter id.
+
+    An entry whose own file cannot be resolved is left out, with one line that
+    names it, so that it does not stop a run that does not use it. Nothing else
+    is caught: a registry that is broken as a whole must stop the run.
+    """
+    allowed = set()
+    for adapter_id in adk_registry.available("adapter"):
+        try:
+            allowed.add(str(adk_registry.resolve_adapter(adapter_id).value))
+        except adk_registry.AdapterFileError as exc:
+            fault = (f"{exc.path} cannot be read, {exc.unreadable}"
+                     if exc.unreadable else f"there is no file at {exc.path}")
+            logging.warning(
+                "Registered adapter %r is left out: %s (registry: %s). "
+                "This run does not use it.", exc.adapter_id, fault, exc.source)
+    return allowed
+
+
 def list_adapters() -> None:
     """Print every registered adapter id, its deck and the registry that
     supplied it (the ``--list-adapters`` diagnostic)."""
@@ -431,8 +451,7 @@ def run_assembly_drc(layout_path: str, adapter_path: str, topcell: str,
     Returns the path to the generated .lyrdb report.
     """
     if not unvetted_ok:
-        vetted = {str(adk_registry.resolve_adapter(i).value)
-                  for i in adk_registry.available("adapter")}
+        vetted = allowed_adapter_files()
         for axis, candidate in (("interposer", adapter_path),
                                 ("interconnect", interconnect_adapter_path)):
             if candidate is not None and str(candidate) not in vetted:

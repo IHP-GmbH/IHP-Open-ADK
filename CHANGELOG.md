@@ -71,6 +71,10 @@ the words of two descriptions; no rule value changes.
   names `a`, `a`, `a_2`: its bump map named two bumps `a_2`, and no longer does.
 - The reader of the pillar manifest moved to `openroad/pillar_manifest.py`;
   `checks/pads_vs_pillars.py` uses it and keeps its function and its messages.
+- `run_drc.py` runs on when a registry of yours names an adapter whose file is
+  gone, or lies in a folder you may not read, and the run does not use it: one
+  line names the entry that was left out. Such an entry used to stop every run,
+  with the shipped adapters too. Selecting it still ends with exit 5.
 - BREAKING: `chiplet2dbx.py` refuses a `gds_origin` die exported without
   `--views` unless `--contract REF=DIR` gives its die contract (in the API,
   `die_boxes=`). A command line or caller that exported such a die before

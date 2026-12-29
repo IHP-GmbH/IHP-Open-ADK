@@ -78,6 +78,7 @@ __all__ = [
     "RegistryError",
     "IdLookupError",
     "RegistrySourceError",
+    "AdapterFileError",
     "RegistryVersionError",
     "EXIT_USAGE",
     "EXIT_SOURCE",
@@ -144,6 +145,24 @@ class RegistrySourceError(RegistryError):
     """The registry is unusable as a source: absent (when required),
     unreadable, malformed, or it maps a root to something that is not a
     directory. A CLI boundary maps this to exit ``5``."""
+
+
+class AdapterFileError(RegistrySourceError):
+    """The file one adapter id maps to is not there, or cannot be read. The
+    registry itself is usable, so a caller that does not need this id may go on
+    without it; any other :class:`RegistrySourceError` must stop it."""
+
+    def __init__(self, adapter_id: str, path: Path, source: Path,
+                 unreadable: Optional[str] = None):
+        self.adapter_id = adapter_id
+        self.path = path
+        self.source = source
+        #: Why the file cannot be read, or None when there is no file.
+        self.unreadable = unreadable
+        fault = (f"cannot be read: {unreadable}" if unreadable
+                 else "is not a file")
+        super().__init__(f"adapter {adapter_id!r} maps to {path}, which "
+                         f"{fault} (registry: {source}).")
 
 
 class RegistryVersionError(RegistryError):
@@ -385,15 +404,18 @@ def resolve_root(root_id: str) -> Resolution:
 def resolve_adapter(adapter_id: str) -> Resolution:
     """Resolve an ``adapter`` id to a vetted ``.drc`` file.
 
-    A known id whose file is missing is a :class:`RegistrySourceError`
-    (exit ``5``); an unknown id is an :class:`IdLookupError` (exit ``1``).
+    A known id whose file is missing, or lies in a folder that may not be
+    read, is an :class:`AdapterFileError` (exit ``5``); an unknown id is an
+    :class:`IdLookupError` (exit ``1``).
     """
     res = _resolve("adapter", adapter_id)
-    if not res.value.is_file():
-        raise RegistrySourceError(
-            f"adapter {adapter_id!r} maps to {res.value}, which is not a file "
-            f"(registry: {res.source})."
-        )
+    try:
+        there = res.value.is_file()
+    except OSError as exc:
+        raise AdapterFileError(adapter_id, res.value, res.source,
+                               (exc.strerror or str(exc)).lower()) from exc
+    if not there:
+        raise AdapterFileError(adapter_id, res.value, res.source)
     return res
 
 
