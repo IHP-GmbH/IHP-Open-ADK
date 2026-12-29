@@ -159,7 +159,10 @@ def read_assembly_rules(path: Union[str, Path], *,
     wire-bond pads.
     """
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(Path(path).read_text(encoding="utf-8"),
+                          object_pairs_hook=lambda pairs: _once(path, pairs))
+    except AssemblyRulesError:  # a ValueError too, with its own words
+        raise
     except (OSError, ValueError) as exc:
         reason = getattr(exc, "strerror", None) or exc
         raise AssemblyRulesError(
@@ -201,6 +204,18 @@ def read_assembly_rules(path: Union[str, Path], *,
         if not isinstance(text, str):
             raise AssemblyRulesError(f"{path}: {where} is {json.dumps(text)}. It must be a text.")
     return {name: float(value) for name, value in rules.items()}
+
+
+def _once(path: Union[str, Path], pairs) -> Dict[str, object]:
+    """One JSON object, refused when it states a name twice: ``json`` keeps the last value
+    and does not say so."""
+    stated: Dict[str, object] = {}
+    for name, value in pairs:
+        if name in stated:
+            raise AssemblyRulesError(
+                f"{path} states {name} twice. Nothing was run. Keep the one that holds.")
+        stated[name] = value
+    return stated
 
 
 def _listed(names) -> str:

@@ -109,6 +109,16 @@
    "refused": " has the key by_method, which this tool does not know. Nothing was run. The file may have description, version, rules and rule_descriptions."
   },
   {
+   "name": "a rule stated twice",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 300.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0, \"ASM_b\": 120.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "refused": " states ASM_b twice. Nothing was run. Keep the one that holds."
+  },
+  {
+   "name": "the rules stated twice",
+   "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 300.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rules\": {\"ASM_b\": 120.0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
+   "refused": " states rules twice. Nothing was run. Keep the one that holds."
+  },
+  {
    "name": "zero",
    "text": "{\"version\": \"0.3\", \"rules\": {\"ASM_b\": 0, \"ASM_e\": 10000.0, \"ASM_g\": 200.0}, \"rule_descriptions\": {\"ASM_b\": \"Smallest distance between two dies, invented.\"}}",
    "refused": " states ASM_b as 0. It must be a number larger than 0."
