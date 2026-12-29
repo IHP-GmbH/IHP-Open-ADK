@@ -425,8 +425,8 @@ def drawn_of_u1(case):
 
 
 def anchor(case, layers, **fab_params):
-    """Give the pillars of U1 these anchor layers; what is drawn of each, with the
-    opening as the only layer of the anchor."""
+    """Give the pillars of U1 these anchor layers and leave only the opening drawn
+    of them. Returns the shapes of each pillar."""
     case.registry["fab_anchors"]["small"]["layers"] = layers
     for name in ("pillar_35", "pillar_other"):      # the methods on this anchor
         case.registry["methods"][name]["fab_params"].update(fab_params)
@@ -461,8 +461,9 @@ def test_an_anchor_with_the_opening_alone(case, capsys):
 @pytest.mark.parametrize("on, enclosure, wrong, right", [
     (PAD, 1.0, 37, 50),         # less than the pad on the same layer
     (PAD, 9.0, 50, 53),         # more than the pad
-    (OPENING, 0, 30, 35),
-    (BODY, 0, 35, 44)])         # less than the pillar's body
+    (OPENING, 3.0, 35, 41),     # more than the opening
+    (BODY, 0, 35, 44),          # less than the pillar's body
+    (BODY, 6.0, 44, 47)])       # more than the body
 def test_parts_on_one_layer_are_drawn_as_the_widest(case, capsys, ring_first, on,
                                                     enclosure, wrong, right):
     anchors = case.registry["fab_anchors"]["small"]
@@ -474,7 +475,8 @@ def test_parts_on_one_layer_are_drawn_as_the_widest(case, capsys, ring_first, on
         for shapes in drawn_of_u1(case):
             shapes[on] = size
         code, lines, _ = case.check(capsys)
-        assert (code, len(lines)) == (expected, expected * len(drawn_of_u1(case)))
+        assert (code, words(lines)) == (expected, [
+            "SIZE [U1 %s]" % pin for ref, pin in PLACES if ref == "U1"] * expected)
 
 
 @pytest.mark.parametrize("name, layer", [("dfpad", PAD), ("recog", MARK)])
@@ -499,8 +501,9 @@ def test_a_stated_enclosure_goes_before_the_one_of_the_pad_metal(case, capsys, n
     (lambda c: without(c, "methods", "bump_60", "fab_params", "tm2_enclosure_um"),
      "the methods registry {at}/methods.json gives no fab_params.tm2_enclosure_um for "
      "the method bump_60."),
-    (lambda c: c.registry["methods"]["bump_60"]["fab_params"].update(
-        tm2_enclosure_um=0), "the methods registry {at}/methods.json gives "
+    (lambda c: (c.registry["methods"]["bump_60"]["fab_params"].update(
+        tm2_enclosure_um=0), c.registry["fab_anchors"]["large"].update(
+            layers={"passiv": "9/36"})), "the methods registry {at}/methods.json gives "
      "fab_params.tm2_enclosure_um = 0 for the method bump_60. It must be a size "
      "above zero, in um."),
     (lambda c: c.registry["methods"]["bump_60"]["fab_params"].update(

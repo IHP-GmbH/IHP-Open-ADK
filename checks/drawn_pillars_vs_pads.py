@@ -168,9 +168,11 @@ class Registry:
                    "zero or more" if zero else "a size above zero"))
         return float(value)
 
-    def _enclosure(self, fab: Dict[str, Any], layer: str, method: str) -> float:
+    def _enclosure(self, fab: Dict[str, Any], layer: str, method: str,
+                   pad_metal: float) -> float:
         """How far a layer of the anchor reaches beyond the opening, in um."""
-        pad_metal = self._size(fab, "tm2_enclosure_um", method, "fab_params.")
+        if layer == OPENING:
+            return 0.0
         key = layer + "_enclosure_um"
         if key in fab:
             return self._size(fab, key, method, "fab_params.", zero=True)
@@ -198,19 +200,21 @@ class Registry:
                 "diameter", name, body + ".")))
         fab = self._get(entry, "fab_params", name)
         opening = self._size(fab, "passiv_opening_um", name, "fab_params.")
+        pad_metal = self._size(fab, "tm2_enclosure_um", name, "fab_params.")
         anchor = self._get(self._get(self.data, "fab_anchors", name),
                            self._get(entry, "fab_anchor", name), name,
                            "fab_anchors.")
         landing = self._get(anchor, "layers", name, "fab_anchors.")
         self._get(landing, OPENING, name, "fab_anchors layer ")     # each has one
+        on_the_pad = [
+            (self._layer(text, role, name), role,
+             opening + 2 * self._enclosure(fab, role, name, pad_metal))
+            for role, text in landing.items()]
         layers: Dict[Layer, Tuple[str, float]] = {}
-        for layer, part, size in bodies + [
-                (self._layer(text, part, name), part, opening if part == OPENING
-                 else opening + 2 * self._enclosure(fab, part, name))
-                for part, text in landing.items()]:
-            # Parts that share a layer are drawn as one shape, the widest.
+        for layer, role, size in bodies + on_the_pad:
+            # What shares a layer is drawn as one shape, the widest.
             if layer not in layers or size > layers[layer][1]:
-                layers[layer] = part, size
+                layers[layer] = role, size
         copper = any(part.get("material") == "Cu" for part in stack)
         return Method(
             name, PILLAR if copper else SOLDER_BUMP,
