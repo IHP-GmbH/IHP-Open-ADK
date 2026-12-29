@@ -59,8 +59,9 @@ end
 
 ## Optional rule overrides
 
-An adapter MAY override entries of the shared `drc_rules` dict, loaded from
-`config/rule_params.json` before the adapter is eval'd:
+An adapter MAY set entries of the shared `drc_rules` dict. One it leaves out
+keeps the ADK's number from `config/rule_params.json`, and the DRC names that
+rule and the number at the end of its output:
 
 ```ruby
 # This interposer's own chiplet spacing rule (the default ASM_b is 200.0)

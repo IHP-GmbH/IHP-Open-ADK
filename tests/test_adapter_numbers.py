@@ -212,6 +212,70 @@ def test_a_rule_value_of_zero_is_a_value(run):
     assert code == 0, printed
 
 
+# --- a rule value no adapter sets --------------------------------------------- #
+ADK_RULES = load_rule_params(ADK_ROOT)
+RULE_TEXTS = {
+    "ASM_b": f"ASM.b : Min. chiplet-to-chiplet spacing is {ADK_RULES['ASM_b']} um",
+    "ASM_e": f"ASM.e : Min. chiplet area is {ADK_RULES['ASM_e']} um2",
+    "ASM_g": f"ASM.g : Min. die edge to wire-bond pad distance is {ADK_RULES['ASM_g']} um",
+}
+WIRE_BOND_PADS = "wire_bond_pad_input = lambda { |src| src.polygons(998, 0) }"
+
+
+def _said(tmp_path, *keys):
+    """The lines a run prints when the interposer adapter leaves ``keys`` out."""
+    adapter = tmp_path / "my_interposer.drc"
+    return [f"{RULE_TEXTS[key]}. This is the ADK's own number: interposer adapter "
+            f'"{adapter}" does not set {key}.' for key in keys]
+
+
+def _own_number_lines(printed):
+    return [line.split(": ", 1)[1] for line in printed.splitlines()
+            if "the ADK's own number" in line]
+
+
+HINT = ("If your process needs another number, set it in the adapter, one line for "
+        "each: drc_rules['{}'] = <number>.")
+
+
+@pytest.mark.parametrize("line, left_out", [
+    ("", ["ASM_b", "ASM_e"]),
+    ("drc_rules['ASM_b'] = 300.0", ["ASM_e"]),
+    (f"drc_rules['ASM_b'] = {ADK_RULES['ASM_b']}", ["ASM_e"]),
+    ("drc_rules.merge!('ASM_b' => 300.0, 'ASM_e' => 1.0)", []),
+    ("drc_rules['ASM_b'] = drc_rules['ASM_b'] + 100", ["ASM_e"]),
+], ids=["none-set", "one-set", "set-to-the-same-number", "both-set", "computed"])
+def test_a_rule_value_left_out_is_said(run, tmp_path, line, left_out):
+    """Said on the terminal, by name and with the number; exit code and report
+    are those of any run."""
+    code, printed = run(OWN, interposer_line=line)
+    assert code == 1, printed
+    assert _own_number_lines(printed) == _said(tmp_path, *left_out)
+    assert printed.count("If your process needs another number") == bool(left_out)
+    if left_out:
+        assert HINT.format(left_out[0]) in printed
+    assert "own number" not in (tmp_path / "report.lyrdb").read_text()
+
+
+def test_the_wire_bond_distance_is_said_when_there_are_pads(run, two_bumps, tmp_path):
+    sidecar = two_bumps.with_suffix(".boundaries.json")
+    manifest = json.loads(sidecar.read_text())
+    layout = kdb.Layout()
+    layout.read(str(two_bumps))
+    layout.top_cell().insert(kdb.CellInstArray(
+        layout.create_cell("DIE").cell_index(), kdb.Trans()))
+    layout.write(str(two_bumps))
+    manifest["boundaries"][0].update(instance="U1", source_die="DIE", cell="DIE")
+    sidecar.write_text(json.dumps(manifest))
+    _, printed = run(OWN, interposer_line=WIRE_BOND_PADS)
+    assert _own_number_lines(printed) == _said(tmp_path, "ASM_b", "ASM_e", "ASM_g")
+
+
+def test_a_bump_adapter_that_sets_a_rule_value_counts(run, tmp_path):
+    _, printed = run(OWN, bump_line="drc_rules['ASM_b'] = 300.0\n")
+    assert _own_number_lines(printed) == _said(tmp_path, "ASM_e")
+
+
 # --- what a run did not check ------------------------------------------------ #
 def test_without_a_bump_adapter_the_report_says_what_was_not_checked(run, tmp_path):
     code, printed = run()

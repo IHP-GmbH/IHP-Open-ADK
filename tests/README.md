@@ -60,7 +60,8 @@ expected. The in-image verify gate has the binary and runs everything.
 
 - `test_adapter_numbers.py`: the numbers an adapter or a per-method file states
   are the ones that judge. One that is left out, misspelled or unusable stops the
-  deck and is named with its file; the rules a run did not check are listed.
+  deck and is named with its file; the rules a run did not check are listed, and
+  so are those that ran with the ADK's own number.
 - `test_drc_regression.py`: runs the runner via subprocess against each fixture
   and asserts the expected ASM rule set (ASM.a overlap, ASM.b spacing and dies that touch, ASM.e min
   area, ASM.f pad-outside, ASM.g die edge to wire-bond pad, with the die's own

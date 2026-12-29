@@ -37,6 +37,10 @@ the words of three descriptions; no rule value changes.
   such as `ASM_B` or `IXN_Spacing`; an `ASM_*` value that is negative or not a
   number. A misspelled name was ignored. An unusable `IXN_spacing` or `ASM_*` was
   read as 0 or less, and the rule found nothing.
+- When no adapter sets `ASM_b`, `ASM_e` or `ASM_g`, the DRC says at its end which
+  of these rules ran with the ADK's own number, and the number. Findings, report
+  and exit code stay. Inside an adapter, `drc_rules.key?` and `fetch` now see only
+  what an adapter has set; `drc_rules['ASM_b']` reads the ADK's number as before.
 - A run without an interconnect adapter and without a per-method file lists
   `IXN.b` and `IXN.e` as not checked, in the report and after the result.
   `run_drc.py` also says after every result that a die over the interposer's edge

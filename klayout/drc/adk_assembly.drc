@@ -62,17 +62,27 @@ raise "ADK config missing: #{layers_json}"      unless File.exist?(layers_json)
 raise "ADK config missing: #{rule_params_json}" unless File.exist?(rule_params_json)
 
 adk_layers = JSON.parse(File.read(layers_json))['layers']
-drc_rules  = JSON.parse(File.read(rule_params_json))['rules']
+adk_rules  = JSON.parse(File.read(rule_params_json))['rules']
 logger.info("Loaded ADK layer registry from #{layers_json}")
 logger.info("Loaded ADK rule parameters from #{rule_params_json}")
 
+# The adapters set the values of their own process in `drc_rules`. It starts
+# empty, so that a value an adapter sets to the ADK's number counts as set too;
+# reading one that nobody set gives the ADK's number, and the run says so.
+drc_rules = Hash.new { |_, key| adk_rules[key] }
+adk_number_texts = {}
+name_adk_number = lambda do |key, rule_text|
+  adk_number_texts[key] = rule_text unless drc_rules.key?(key)
+end
+
 #------------------------------------------------------------------------------
-# Checks of the numbers an adapter or a per-method file states. A number that
-# is left out, misspelled or unusable stops the deck: a rule would otherwise
-# run with a value its author did not choose, or with 0 and find nothing.
+# Checks of the numbers an adapter or a per-method file states. A bump number
+# that is left out, and any number that is misspelled or unusable, stops the
+# deck: a rule would otherwise run with a value its author did not choose, or
+# with 0 and find nothing.
 #------------------------------------------------------------------------------
 ixn_number_keys = ['IXN_spacing', 'IXN_pitch', 'IXN_pad_size']
-rule_value_keys = drc_rules.keys.sort
+rule_value_keys = adk_rules.keys.sort
 
 is_number = lambda { |value| value.is_a?(Numeric) && value.finite? }
 
@@ -266,6 +276,15 @@ unless interconnect_adapter || ixn_methods
     polygon_layer.output(rule, "#{rule} : not applicable: no interconnect adapter was given, " \
                                "so there is no bump #{what} to check against")
   end
+end
+
+adk_number_texts.each do |key, rule_text|
+  logger.info("#{rule_text}. This is the ADK's own number: interposer adapter " \
+              "#{$adapter.inspect} does not set #{key}.")
+end
+unless adk_number_texts.empty?
+  logger.info('If your process needs another number, set it in the adapter, one line for each: ' \
+              "drc_rules['#{adk_number_texts.keys.first}'] = <number>.")
 end
 
 logger.info('ADK assembly DRC complete')
