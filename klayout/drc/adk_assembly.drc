@@ -66,12 +66,35 @@ drc_rules  = JSON.parse(File.read(rule_params_json))['rules']
 logger.info("Loaded ADK layer registry from #{layers_json}")
 logger.info("Loaded ADK rule parameters from #{rule_params_json}")
 
-# Interconnect-axis rule defaults (optional second axis). Tolerate absence so a
-# partial checkout or an interposer-only run still works; an interconnect adapter
-# overrides these the same way an interposer adapter overrides drc_rules.
-interconnect_json  = File.join(config_dir, 'interconnect.json')
-interconnect_rules = File.exist?(interconnect_json) ? JSON.parse(File.read(interconnect_json))['rules'] : {}
-logger.info("Loaded ADK interconnect parameters from #{interconnect_json}") if File.exist?(interconnect_json)
+#------------------------------------------------------------------------------
+# Checks of the numbers an adapter or a per-method file states. A number that
+# is left out, misspelled or unusable stops the deck: a rule would otherwise
+# run with a value its author did not choose, or with 0 and find nothing.
+#------------------------------------------------------------------------------
+ixn_number_keys = ['IXN_spacing', 'IXN_pitch', 'IXN_pad_size']
+rule_value_keys = drc_rules.keys.sort
+
+is_number = lambda { |value| value.is_a?(Numeric) && value.finite? }
+
+# Every value of drc_rules, after the adapter in the file `setter` names ran.
+check_rule_values = lambda do |setter|
+  unknown = drc_rules.keys - rule_value_keys
+  unless unknown.empty?
+    raise "#{setter} sets drc_rules['#{unknown.first}'], which is not a rule " \
+          "value of this check. It has #{rule_value_keys.join(', ')}."
+  end
+  rule_value_keys.each do |key|
+    value = drc_rules[key]
+    next if is_number.call(value) && value >= 0
+    raise "#{setter} sets #{key} to #{value.inspect}. It must be a number, 0 or larger."
+  end
+end
+
+# One number of an interconnect method. `shown` is the value as its file has it.
+check_ixn_number = lambda do |value, shown, set_by|
+  next if is_number.call(value) && value > 0
+  raise "#{set_by} to #{shown}. It must be a number larger than 0, in micrometres."
+end
 
 #------------------------------------------------------------------------------
 # Chiplet boundary source
@@ -109,9 +132,9 @@ logger.info("Using interposer adapter: #{$adapter}")
 
 #------------------------------------------------------------------------------
 # Interconnect adapter selection (optional second axis)
-#   Absent => interconnect axis disabled; the eval chain and output are identical
-#   to a run without this feature. Present => its method rules (pitch/spacing)
-#   run over the abstract attachment region the interposer adapter exposes.
+#   Absent => the method rules (pitch/spacing) do not run, and unless a
+#   per-method file is given the report says so. Present => they run over the
+#   abstract attachment region the interposer adapter exposes.
 #------------------------------------------------------------------------------
 interconnect_adapter = (!$interconnect_adapter.nil? && !$interconnect_adapter.to_s.empty?) ? $interconnect_adapter : nil
 if interconnect_adapter
@@ -134,10 +157,13 @@ if !$interconnect_methods.nil? && !$interconnect_methods.to_s.empty?
   ixn_methods = JSON.parse(File.read($interconnect_methods))['methods']
   ixn_methods = nil if ixn_methods.nil? || ixn_methods.empty?
   if ixn_methods
-    ixn_method_required = ['IXN_spacing', 'IXN_pitch', 'IXN_pad_size', 'dies']
     ixn_methods.each do |mid, mdef|
-      ixn_method_required.each do |k|
+      (ixn_number_keys + ['dies']).each do |k|
         raise "Interconnect methods entry '#{mid}' missing '#{k}' (#{$interconnect_methods})" unless mdef.key?(k)
+      end
+      ixn_number_keys.each do |k|
+        check_ixn_number.call(mdef[k], mdef[k].to_json,
+                              "Interconnect methods file #{$interconnect_methods.inspect} sets #{k} of method '#{mid}'")
       end
     end
     if boundary_manifest.nil?
@@ -155,13 +181,16 @@ end
 #                        or the legacy exchange0 fab layer in compat mode)
 #   2. interposer adapter -- declares chiplet_attachment_input; MAY declare
 #                        wire_bond_pad_input; MAY override drc_rules
-#   3. <validation>   -- inline checks that every required interposer input was declared
+#   3. <validation>   -- inline checks that every required interposer input was
+#                        declared and that every drc_rules value can be used
 #   3a. wire_bond_pads.drc -- the adapter's wire-bond pads, read from the
 #                        carrier with every die cell pruned (or ASM.g not
 #                        applicable when the adapter declares none)
 #   -- the following two run ONLY when an interconnect adapter is loaded --
-#   2b. interconnect adapter -- sets interconnect_rules (IXN_*); MAY narrow interconnect_region
-#   3b. <validation>   -- inline checks that every required interconnect key was set
+#   2b. interconnect adapter -- sets interconnect_rules (IXN_*), which start
+#                        empty; MAY narrow interconnect_region
+#   3b. <validation>   -- inline checks that it set every bump number, and that
+#                        every drc_rules value can still be used
 #   4. 8_1_assembly.drc -- the ASM rules (ASM.a, b, e, f, g)
 #   5. 8_2_interconnect.drc -- the IXN pitch/spacing rules; appended when an
 #      interconnect adapter and/or a per-method file (ixn_methods) is loaded.
@@ -190,18 +219,31 @@ parts = [
   File.read(File.join(rule_decks_dir, 'layers_def.drc')),
   File.read($adapter),
   validation_code,
+  "check_rule_values.call('Interposer adapter ' + $adapter.inspect)",
   File.read(File.join(rule_decks_dir, 'wire_bond_pads.drc')),
 ]
 
+# The bump numbers are the interconnect adapter's alone. None is assumed, and
+# none is taken from the interposer adapter, which runs before it.
+interconnect_rules = {}
+check_interconnect_adapter = lambda do
+  setter = "Interconnect adapter #{interconnect_adapter.inspect}"
+  missing = ixn_number_keys.reject { |key| interconnect_rules.key?(key) }
+  unless missing.empty?
+    raise "#{setter} does not set #{missing.join(', ')}. Add one line for each, with your own value " \
+          "in micrometres: interconnect_rules['#{missing.first}'] = <number>. No value is assumed " \
+          'for a number that is left out.'
+  end
+  ixn_number_keys.each do |key|
+    check_ixn_number.call(interconnect_rules[key], interconnect_rules[key].inspect, "#{setter} sets #{key}")
+  end
+  check_rule_values.call(setter)
+end
+
 if interconnect_adapter
+  parts << 'interconnect_rules = {}'
   parts << File.read(interconnect_adapter)
-  ixn_required = ['IXN_spacing', 'IXN_pitch', 'IXN_pad_size']
-  # Same rule as the interposer path above: inspected literal, never raw.
-  interconnect_adapter_literal = interconnect_adapter.inspect
-  parts << ixn_required.map { |k|
-    "raise \"Interconnect adapter (\" + #{interconnect_adapter_literal} + \") must set " \
-    "interconnect_rules['#{k}'].\" unless interconnect_rules.key?('#{k}')"
-  }.join("\n")
+  parts << 'check_interconnect_adapter.call'
 end
 
 parts << File.read(File.join(rule_decks_dir, '8_1_assembly.drc'))
@@ -210,5 +252,12 @@ parts << File.read(File.join(rule_decks_dir, '8_2_interconnect.drc')) if interco
 drc_source = parts.join("\n")
 
 eval(drc_source)
+
+unless interconnect_adapter || ixn_methods
+  { 'IXN.b' => 'spacing', 'IXN.e' => 'pitch' }.each do |rule, what|
+    polygon_layer.output(rule, "#{rule} : not applicable: no interconnect adapter was given, " \
+                               "so there is no bump #{what} to check against")
+  end
+end
 
 logger.info('ADK assembly DRC complete')

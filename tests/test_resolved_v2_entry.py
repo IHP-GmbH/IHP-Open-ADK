@@ -328,7 +328,9 @@ def build_world(root, world=None, *, mutate_doc=None, mutate_carrier=None, mutat
     manifest_path.write_text(json.dumps(methods_manifest(mutate_manifest), indent=1))
     deck_path = adapters / "syn_interposer.drc"
     deck_path.write_text(deck)
-    (adapters / "syn_ixn.drc").write_text("interconnect_rules['IXN_pitch'] = 75.0\n")
+    (adapters / "syn_ixn.drc").write_text(
+        "interconnect_rules['IXN_spacing'] = 40.0\ninterconnect_rules['IXN_pitch'] = 75.0\n"
+        "interconnect_rules['IXN_pad_size'] = 35.0\n")
     (registry / "registry.json").write_text(json.dumps({
         "schema": "adk-registry", "version": "1.0",
         "adapters": {"syn_interposer": str(deck_path), "syn_ixn": str(adapters / "syn_ixn.drc")},

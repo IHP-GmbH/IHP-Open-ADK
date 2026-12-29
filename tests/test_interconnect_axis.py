@@ -3,7 +3,7 @@
 
 Exercises the optional second adapter axis. With --interconnect-adapter the
 bump-to-bump IXN.b/IXN.e rules run over chiplet_attachment_input; without it no
-IXN rule runs (identical to the interposer-only path). Also demonstrates method
+IXN rule runs. Also demonstrates method
 modularity: the SAME geometry fails under the IHP cu-pillar adapter and passes
 under the fine-pitch vendor adapter -- the method rules travel with the adapter,
 not the interposer.

@@ -10,7 +10,7 @@ other, and move when one of the files changes.
 Three assembly rules see more than they did: a layout with dies that share an
 edge, with openings that touch, or with small openings nearer than the pitch,
 passed before and is a finding now. All four `config/*.json` move to 0.3.1, for
-the words of two descriptions; no rule value changes.
+the words of three descriptions; no rule value changes.
 
 - `ASM.b` reports two dies that share an edge, turned dies too. It used to read
   them as one outline and found nothing; dies that meet at a corner were found.
@@ -23,6 +23,22 @@ the words of two descriptions; no rule value changes.
   less `IXN_pad_size`, so openings smaller than `IXN_pad_size` passed below the
   pitch, and larger ones failed at a legal pitch. An opening across a die's edge
   is measured at the centre of its whole outline.
+- An interconnect adapter that leaves out `IXN_spacing`, `IXN_pitch` or
+  `IXN_pad_size` stops the deck (exit 2), and the missing number is named. It
+  used to be judged with the number of the IHP copper pillar (40, 75, 35 um),
+  without a word, so bumps too near for their own process could pass. If you
+  wrote an adapter, look whether all three stand in it, and run its layouts
+  again if one did not. The shipped adapters state all three.
+- The deck stops at a value nobody can use, and names the file that set it: a
+  bump number that is not larger than 0, in an adapter or a per-method file; a
+  `drc_rules` name that is no rule value, such as `ASM_B`; an `ASM_*` value that
+  is negative or not a number. A misspelled name was ignored and the ADK's own
+  value used. An unusable `IXN_spacing` or `ASM_*` was read as 0 or less, and
+  the rule found nothing.
+- A run without an interconnect adapter and without a per-method file lists
+  `IXN.b` and `IXN.e` as not checked, in the report and after the result.
+  `run_drc.py` also says after every result that a die over the interposer's edge
+  is not checked (`ASM.h`; the report has no category for it). Exit codes stay.
 - Added `checks/dies_vs_placement.py`, which compares the dies drawn in a
   finished assembly GDS with the places its `.chiplet` records. A die that is
   moved, turned, mirrored in another way, missing, drawn without a record or

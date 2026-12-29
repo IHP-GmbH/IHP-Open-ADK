@@ -86,6 +86,9 @@ name, a line that continues an override (led by `.`, `&.`, `&&`, `||`, `and`
 or `or`) and an override below other code: the parser does not read Ruby,
 and code above an override can make it text, a branch, or part of a
 multiple assignment that stores nil.
+The KLayout deck and the DRU generator both stop at a name that is no rule value
+(`ASM_B`) and at a negative number. The deck also stops at a value that is not a
+number, and names the adapter that set it.
 Overrides apply to both the KLayout deck and the KiCad DRU generator, provided
 the generator is invoked with `--interposer-adapter <name>`. Placement and
 packaging tools that read `config/rule_params.json` directly do not see an
@@ -115,5 +118,5 @@ interposer).
 This directory covers the interposer axis only: *where* attachment lands. The
 optional interconnect adapter axis (`pdk_adapters/interconnect/`) layers the
 bump-to-bump *method* rules (pitch / spacing) on top. It is purely additive:
-with no interconnect adapter, behaviour is identical to the interposer-only
-path. See `docs/adapter_contract.md` for that axis.
+with no interconnect adapter the assembly rules run alone, and the report lists
+the bump rules as not checked. See `docs/adapter_contract.md` for that axis.
