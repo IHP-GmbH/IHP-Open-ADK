@@ -169,7 +169,8 @@ def load_admission():
     except ImportError as exc:
         raise AdmissionUnavailable(
             "chiplet_format_io is not installed, so strict admission cannot ask "
-            "the contract anything; install chiplet-format-io[strict]"
+            "the contract anything; install it from the folder reference/python "
+            "of the chiplet-system-spec repository, with its extra strict"
         ) from exc
 
     resolved = Path(getattr(chiplet_format_io, "__file__", "") or "").resolve()
@@ -236,7 +237,7 @@ def load_admission():
     except ImportError as exc:
         raise AdmissionUnavailable(
             "jsonschema is not installed and strict admission validates against the "
-            "shipped schema; install chiplet-format-io[strict]"
+            "shipped schema; install jsonschema 4 or newer in this environment"
         ) from exc
 
     try:
