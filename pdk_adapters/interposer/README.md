@@ -116,12 +116,17 @@ The first line of code of the adapter is this one, unchanged. Only blank lines a
 comments may stand above it:
 
 ```ruby
-raise "This kit states its own distances between dies, and this check was started without them. Give the kit's file with --assembly-rules. If this ADK does not know that option, use a newer ADK." unless defined?(kit_assembly_rules) && kit_assembly_rules
+raise "This kit states its own distances between dies, and this check was started without them. Give the kit's file with --assembly-rules. If this ADK does not know that option, use a newer ADK." unless defined?(kit_assembly_rules) && kit_assembly_rules  # Without that file the ADK's own drc_rules would hold.
 ```
 
-Without the file, the line stops the check, in an older ADK too, so these dies are
-never judged by the ADK's own distances. With the file, an adapter that does not
-begin with it is refused: the file would then belong to another interposer.
+Without the file, the line stops the check. An older ADK stops too: its check at the
+condition, its KiCad rules at the comment. So these dies are never judged by the ADK's
+own distances. The words of the message may change in a later ADK; an adapter that has
+them as they are here stays valid.
+
+With the file, an adapter that does not begin with this line is refused. The line is
+the same for every such interposer, so the ADK cannot see that a file belongs to
+another one: give the file and the adapter that one technology package names.
 
 ## What adapters must NOT do
 

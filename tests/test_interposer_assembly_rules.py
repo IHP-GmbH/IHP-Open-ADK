@@ -7,6 +7,7 @@ with a line that stops every check started without the file. Two dies stand
 """
 
 import hashlib
+import importlib.util
 import json
 import re
 import shutil
@@ -19,8 +20,9 @@ import klayout.db as kdb
 import pytest
 
 import adk_rule_params
-from adk_rule_params import (GUARD_LINES, NO_FILE_GIVEN, AssemblyRulesError, check_assembly_rules, has_guard_line,
-                             load_rule_params, read_assembly_rules)
+from adk_rule_params import (GUARD_LINES, NO_FILE_GIVEN, AssemblyRulesError,
+                             check_assembly_rules, has_guard_line, load_rule_params,
+                             parse_adapter_overrides, read_assembly_rules)
 from conftest import _write_manifest
 from test_chiplet2dbx import _copies_match_pin, _judge_pin_verdict, _spec_root
 from run_drc import EXIT_ENGINE, get_rules_with_violations
@@ -162,15 +164,25 @@ def test_the_module_loads_alone_from_its_file(tmp_path):
 
 
 def test_the_adks_own_file_would_pass_as_an_interposers():
-    assert read_assembly_rules(ADK_ROOT / "config" / "rule_params.json") == load_rule_params(ADK_ROOT)
+    """Without a word about its form: the number of the ADK's own file is that of its set of
+    values too, and the two have to part before the one moves without the other."""
+    seen = []
+    assert read_assembly_rules(ADK_ROOT / "config" / "rule_params.json",
+                               on_warn=seen.append) == load_rule_params(ADK_ROOT)
+    assert seen == []
 
 
 # --- the adapter --------------------------------------------------------------- #
 @pytest.mark.parametrize("first, found", [
     (GUARD_LINES[0] + "\n", True), (f"# a comment\r\n\r\n  {GUARD_LINES[0]} \r\n", True),
     ("", False), (f"# {GUARD_LINES[0]}\n", False), (f"x = 1\n{GUARD_LINES[0]}\n", False),
-    (f"=begin\n{GUARD_LINES[0]}\n=end\n", False), (GUARD_LINES[0][:-1] + "\n", False)],
-    ids=["first", "windows-ends", "absent", "commented", "second", "in-a-block", "cut"])
+    (f"=begin\n{GUARD_LINES[0]}\n=end\n", False), (GUARD_LINES[0].split("  #")[0] + "\n", False),
+    (GUARD_LINES[0].replace("&& kit", "|| kit") + "\n", False),
+    (GUARD_LINES[0] + "\n# a comment\n  || true\n", False),
+    (GUARD_LINES[0].replace(NO_FILE_GIVEN, r"Words of \"another\" ADK.") + "\n", True),
+    (GUARD_LINES[0].replace("Without that file the ADK's own", "No") + "\n", True)],
+    ids=["first", "windows-ends", "absent", "commented", "second", "in-a-block", "no-comment",
+         "another-condition", "goes-on", "another-message", "another-comment"])
 def test_the_line_is_the_first_line_of_code(tmp_path, first, found):
     adapter = _adapter(tmp_path, first)
     assert has_guard_line(adapter) is found
@@ -211,6 +223,34 @@ def test_an_adapter_in_another_encoding_is_read(tmp_path):
 def test_the_page_for_adapters_gives_the_line():
     page = (ADK_ROOT / "pdk_adapters" / "interposer" / "README.md").read_text()
     assert f"```ruby\n{GUARD_LINES[0]}\n```" in page
+
+
+def _public_reader(commit):
+    """The rules module of an ADK that is public and cannot be changed any more, as it is
+    there. A later one is added beside it."""
+    path = ADK_ROOT / "tests" / "fixtures" / "public_adk" / f"adk_rule_params_{commit[:8]}.py"
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("commit", ["0ac3c77e13356ed645ff0a26a6287cd9bf88d5bb"])
+def test_a_public_adk_without_the_option_stops_at_the_line(tmp_path, commit):
+    """It reads the adapter for its KiCad rules, and for a flow, without running it. Without
+    the comment it would find no value there and take its own."""
+    public = _public_reader(commit)
+    assert not hasattr(public, "check_assembly_rules")
+    line = GUARD_LINES[0]
+    with pytest.raises(public.UnreadOverrideError) as caught:
+        public.parse_adapter_overrides(_adapter(tmp_path, line + "\n"))
+    assert NO_FILE_GIVEN in str(caught.value)
+    bare = _adapter(tmp_path, line.split("  #")[0] + "\n")
+    assert public.parse_adapter_overrides(bare) == {}
+
+
+def test_this_adk_reads_the_line_as_no_override(tmp_path):
+    assert parse_adapter_overrides(_adapter(tmp_path)) == {}
 
 
 # --- the check ------------------------------------------------------------------ #
@@ -294,20 +334,44 @@ def test_a_check_without_the_file_is_refused(check, tmp_path):
     assert NO_FILE_GIVEN in printed
 
 
+def _by_hand(tmp_path, adapter, rules=None):
+    """The deck on the layout of the check before, started without run_drc.py: as an ADK that
+    does not know the option starts it, or a person."""
+    given = {"input": tmp_path / "two.gds", "adapter": adapter, "topcell": "TOP",
+             "report": tmp_path / "by_hand.lyrdb", "manifest": tmp_path / "two.boundaries.json"}
+    if rules is not None:
+        given["assembly_rules"] = rules
+    done = subprocess.run(
+        ["klayout", "-b", "-r", str(RUNNER.with_name("adk_assembly.drc")),
+         *(word for key, value in given.items() for word in ("-rd", f"{key}={value}"))],
+        capture_output=True, text=True)
+    return done.returncode, done.stdout + done.stderr
+
+
 @needs_klayout
 @pytest.mark.klayout_cli
 def test_the_adapter_itself_stops_a_deck_without_the_file(check, tmp_path):
-    """As an ADK that does not know the option starts it, or a person by hand."""
-    adapter = _adapter(tmp_path)
-    assert check(_file(tmp_path), adapter)[0] == 0
-    deck = ["klayout", "-b", "-r", str(RUNNER.with_name("adk_assembly.drc")),
-            "-rd", f"input={tmp_path / 'two.gds'}", "-rd", f"adapter={adapter}",
-            "-rd", f"report={tmp_path / 'by_hand.lyrdb'}", "-rd", "topcell=TOP",
-            "-rd", f"manifest={tmp_path / 'two.boundaries.json'}"]
-    given = [*deck, "-rd", f"assembly_rules={tmp_path / 'assembly_rules.json'}"]
-    assert subprocess.run(given, capture_output=True).returncode == 0
-    done = subprocess.run(deck, capture_output=True, text=True)
-    assert done.returncode != 0 and NO_FILE_GIVEN in done.stdout + done.stderr
+    adapter, rules = _adapter(tmp_path), _file(tmp_path)
+    assert check(rules, adapter)[0] == 0
+    assert _by_hand(tmp_path, adapter, rules)[0] == 0
+    code, printed = _by_hand(tmp_path, adapter)
+    assert code != 0 and NO_FILE_GIVEN in printed
+
+
+@needs_klayout
+@pytest.mark.klayout_cli
+def test_a_deck_started_by_hand_takes_no_value_beside_the_file(check, tmp_path):
+    adapter, rules = _adapter(tmp_path), _file(tmp_path)
+    assert check(rules, adapter)[0] == 0
+    adapter = _adapter(tmp_path, more="drc_rules['ASM_b'] = 90.0\n")
+    code, printed = _by_hand(tmp_path, adapter, rules)
+    assert code != 0
+    assert (f"Interposer adapter \"{adapter}\" sets drc_rules['ASM_b'], and the interposer states "
+            f"its own values in {rules}. The line would replace one of them, so nothing was "
+            "checked. Take the line out, and set the value in the file.") in printed
+    code, printed = _by_hand(tmp_path, _adapter(tmp_path), _file(tmp_path, {**STATED, "ASM_b": "12O"}))
+    assert code != 0
+    assert f'{rules} states ASM_b as "12O". It must be a finite number larger than 0.' in printed
 
 
 @needs_klayout

@@ -33,8 +33,7 @@ if str(_ADK_ROOT) not in sys.path:
 import adk_registry  # noqa: E402
 from adk_rule_params import (  # noqa: E402
     AssemblyRulesError,
-    check_assembly_rules,
-    refuse_without_assembly_rules,
+    interposers_own_rules,
 )
 
 # Exit codes of this runner. 0 and 1 are verdicts, and only for a run that
@@ -499,11 +498,8 @@ def run_assembly_drc(layout_path: str, adapter_path: str, topcell: str,
         for entry in left_out.values():
             _name_left_out(entry)
 
-    if assembly_rules_path is None:
-        refuse_without_assembly_rules(adapter_path)
-    else:
-        check_assembly_rules(assembly_rules_path, adapter_path, interconnect_adapter_path,
-                             on_warn=logging.warning)
+    interposers_own_rules(assembly_rules_path, adapter_path, interconnect_adapter_path,
+                          on_warn=logging.warning)
 
     drc_script = str(_ADK_ROOT / "klayout" / "drc" / "adk_assembly.drc")
     layout_stem = Path(layout_path).stem
@@ -635,7 +631,7 @@ Examples:
         help="The file with the distances between dies that the interposer states "
              "itself; its technology package names it in assembly_rules. Used whole in "
              "place of the ADK's config/rule_params.json. Needed for an interposer that "
-             "has one, and refused with the adapter of another.",
+             "has one. Give the adapter that the same package names.",
     )
     parser.add_argument(
         "--topcell", type=str, default=None,

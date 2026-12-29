@@ -105,7 +105,20 @@ check_names = lambda do |setter, table, set, known|
 end
 
 # Every value of drc_rules, after the adapter in the file `setter` names ran.
+# With a file of the interposer's own no adapter sets one, so each value is the file's.
 check_rule_values = lambda do |setter|
+  if kit_assembly_rules
+    drc_rules.each_key do |key|
+      raise "#{setter} sets drc_rules['#{key}'], and the interposer states its own values in " \
+            "#{kit_assembly_rules}. The line would replace one of them, so nothing was checked. " \
+            'Take the line out, and set the value in the file.'
+    end
+    adk_rules.each do |key, value|
+      next if is_number.call(value) && value > 0
+      raise "#{kit_assembly_rules} states #{key} as #{value.inspect}. It must be a finite number larger than 0."
+    end
+    next
+  end
   check_names.call(setter, 'drc_rules', drc_rules, rule_value_keys)
   rule_value_keys.each do |key|
     value = drc_rules[key]

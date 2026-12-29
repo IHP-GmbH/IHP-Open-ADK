@@ -64,6 +64,7 @@ render_assembly_rules(
     template_dir=None,                 # override the template search dir
     interconnect_rules=None,           # IXN_* values; not written yet
     interconnect_adapter_name=None,    # interconnect provenance label
+    own_file=None,                     # the interposer's own file, when `rules` are its
 ) -> str
 ```
 

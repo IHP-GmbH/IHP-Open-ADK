@@ -20,7 +20,8 @@ layout is checked differently.
   and refuses the same files in the same words.
 - The adapter of such an interposer begins with one line that stops every check
   started without the file, older ADKs included. With the file, an adapter without
-  that line is refused, and so is a `drc_rules` line in either adapter. See
+  that line is refused, and so is a `drc_rules` line in either adapter. The ADK
+  cannot see that a file belongs to another interposer. See
   `pdk_adapters/interposer/README.md`.
 - `config/schema/rule_params.schema.json` is closed: it names the three rules and
   the four keys of the file, and asks for `ASM_b` and `ASM_e`.

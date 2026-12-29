@@ -38,15 +38,13 @@ if str(ADK_ROOT) not in sys.path:
 import adk_registry  # noqa: E402
 from adk_rule_params import (  # noqa: E402
     RULE_PARAMS_RELPATH,
-    check_assembly_rules,
+    interposers_own_rules,
     parse_adapter_overrides,
     parse_interconnect_overrides,
     read_rule_table,
-    refuse_without_assembly_rules,
 )
 
 RULE_PARAMS_JSON = ADK_ROOT / RULE_PARAMS_RELPATH
-OWN_RULES_SOURCE = f"adk/{RULE_PARAMS_RELPATH.as_posix()}"
 INTERCONNECT_JSON = ADK_ROOT / "config" / "interconnect.json"
 TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
 TEMPLATE_NAME = "assembly_rules.dru.jinja"
@@ -138,7 +136,7 @@ def render_assembly_rules(rules: Dict[str, float],
                           template_dir: Optional[Path] = None,
                           interconnect_rules: Optional[Dict[str, float]] = None,
                           interconnect_adapter_name: Optional[str] = None,
-                          rules_source: str = OWN_RULES_SOURCE) -> str:
+                          own_file: Optional[str] = None) -> str:
     """Render the assembly DRU section.
 
     Returns a string suitable for writing to a .kicad_dru file or appending
@@ -147,8 +145,9 @@ def render_assembly_rules(rules: Dict[str, float],
     The interconnect_* arguments are appended (kwargs with defaults) so existing
     importers are unaffected. With no interconnect adapter the rendered
     output is byte-identical to before this axis existed: the interconnect block
-    is template-guarded on ``interconnect_adapter_name``. ``rules_source`` names the
-    file the values come from.
+    is template-guarded on ``interconnect_adapter_name``. ``own_file`` is
+    the interposer's own file when the values come from one, and None when they are
+    the ADK's with the adapters' over them.
     """
     env = jinja2.Environment(
         loader=jinja2.FileSystemLoader(str(template_dir or TEMPLATE_DIR)),
@@ -162,7 +161,7 @@ def render_assembly_rules(rules: Dict[str, float],
         adapter_name=adapter_name,
         interconnect_rules=interconnect_rules or {},
         interconnect_adapter_name=interconnect_adapter_name,
-        rules_source=rules_source, own_rules_source=OWN_RULES_SOURCE,
+        own_file=own_file,
     )
 
 
@@ -225,16 +224,12 @@ def main():
         ixn_adapter_path = (resolve_interconnect_adapter_path(args.interconnect_adapter)
                             if args.interconnect_adapter else None)
         adapter_name = adapter_path.stem if adapter_path else None
-        source = {}
-        if args.assembly_rules is not None:
-            rules = check_assembly_rules(
-                args.assembly_rules, adapter_path, ixn_adapter_path,
-                on_warn=lambda text: print(f"warning: {text}", file=sys.stderr))
-            source["rules_source"] = args.assembly_rules
-        else:
+        rules = interposers_own_rules(
+            args.assembly_rules, adapter_path, ixn_adapter_path,
+            on_warn=lambda text: print(f"warning: {text}", file=sys.stderr))
+        if rules is None:
             rules = load_defaults(rule_params_path)
             if adapter_path:
-                refuse_without_assembly_rules(adapter_path)
                 _apply_overrides(rules, parse_adapter_overrides(adapter_path),
                                  adapter_path, "Interposer")
 
@@ -254,7 +249,8 @@ def main():
         rendered = render_assembly_rules(
             rules, adapter_name=adapter_name,
             interconnect_rules=interconnect_rules,
-            interconnect_adapter_name=interconnect_adapter_name, **source,
+            interconnect_adapter_name=interconnect_adapter_name,
+            own_file=args.assembly_rules,
         )
 
         if args.out:

@@ -2,7 +2,7 @@
 # ADK assembly DRC rules (auto-generated)
 # ============================================================================
 #
-# Source: {{ rules_source }}{% if adapter_name and rules_source == own_rules_source %} + adapter overrides from {{ adapter_name }}{% elif adapter_name %}, stated by the interposer of adapter {{ adapter_name }}{% endif %}
+# Source: {% if own_file %}{{ own_file }}{% if adapter_name %}, stated by the interposer of adapter {{ adapter_name }}{% endif %}{% else %}adk/config/rule_params.json{% if adapter_name %} + adapter overrides from {{ adapter_name }}{% endif %}{% endif %}
 #
 # Coverage:
 #   * ASM.a (chiplet boundary overlap) -- enforced by KiCad's native

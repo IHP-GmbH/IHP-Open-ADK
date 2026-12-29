@@ -11,7 +11,7 @@ every other line that names a rule table rather than skip it
 
 An interposer can state its own values in a file of the same form, which its
 technology package names. Such a file is used whole in place of the ADK's
-(:func:`check_assembly_rules`), and its adapter begins with a line that stops
+(:func:`interposers_own_rules`), and its adapter begins with a line that stops
 every check started without it (:data:`GUARD_LINES`).
 
 Standard library only, and it imports nothing from the ADK, so a consumer can
@@ -38,6 +38,7 @@ __all__ = [
     "UnreadOverrideError",
     "check_assembly_rules",
     "has_guard_line",
+    "interposers_own_rules",
     "load_rule_params",
     "parse_adapter_overrides",
     "parse_interconnect_overrides",
@@ -56,11 +57,19 @@ NO_FILE_GIVEN = (
     "them. Give the kit's file with --assembly-rules. If this ADK does not know that "
     "option, use a newer ADK.")
 
-#: The first line of code of such an interposer's adapter, in every form this ADK has
-#: published, the present one first. A form is never taken out: adapters carry it.
+#: The first line of code of such an interposer's adapter, as an adapter is to be given it.
+#: The comment stops an ADK from before --assembly-rules where it reads the adapter without
+#: running it: a line that names drc_rules and is no override is refused there.
 GUARD_LINES = (
-    f'raise "{NO_FILE_GIVEN}" unless defined?(kit_assembly_rules) && kit_assembly_rules',
+    f'raise "{NO_FILE_GIVEN}" unless defined?(kit_assembly_rules) && kit_assembly_rules'
+    "  # Without that file the ADK's own drc_rules would hold.",
 )
+
+# Adapters carry the line for good, so it is known by what it does, whatever its message
+# and the rest of its comment say.
+_GUARD_RE = re.compile(
+    r'raise "(?:[^"\\#]|\\.)*" unless defined\?\(kit_assembly_rules\) && kit_assembly_rules'
+    r"\s+#.*\bdrc_rules\b.*", re.ASCII)
 
 
 _TABLES = ("drc_rules", "interconnect_rules")
@@ -206,7 +215,8 @@ def has_guard_line(adapter_path: Union[str, Path]) -> bool:
     """Whether the first line of code of an interposer adapter is the one that stops a
     check started without the interposer's own values."""
     code = (line for line in _adapter_lines(adapter_path) if line and not line.startswith("#"))
-    return next(code, None) in GUARD_LINES
+    first, second = next(code, ""), next(code, "")
+    return bool(_GUARD_RE.fullmatch(first)) and not _CONTINUATION_RE.match(second)
 
 
 def refuse_without_assembly_rules(interposer_adapter: Union[str, Path]) -> None:
@@ -234,13 +244,30 @@ def check_assembly_rules(path: Union[str, Path],
     for kind, adapter in (("interposer", interposer_adapter),
                           ("interconnect", interconnect_adapter)):
         for number, line in enumerate(_adapter_lines(adapter) if adapter else (), 1):
-            if re.search(r"\bdrc_rules\b", line):
+            if re.search(r"\bdrc_rules\b", line) and not _GUARD_RE.fullmatch(line):
                 raise AssemblyRulesError(
                     f"The {kind} adapter {adapter} names drc_rules in line {number}, and the "
                     f"interposer states its own values in {path}. A line of an adapter would "
                     "replace one of them, so nothing was checked. Take the line out, and set the "
                     "value in the file.")
     return rules
+
+
+def interposers_own_rules(path: Optional[Union[str, Path]],
+                          interposer_adapter: Optional[Union[str, Path]],
+                          interconnect_adapter: Optional[Union[str, Path]] = None, *,
+                          on_warn: Optional[Callable[[str], None]] = None,
+                          ) -> Optional[Dict[str, float]]:
+    """Whose values a check goes by: the rules of the interposer's file at ``path``, held to
+    both adapters (:func:`check_assembly_rules`), or None when no file is given and the ADK's
+    values hold, with the adapters' own over them. An adapter that needs a file and has none
+    is refused."""
+    if path is not None:
+        return check_assembly_rules(path, interposer_adapter, interconnect_adapter,
+                                    on_warn=on_warn)
+    if interposer_adapter is not None:
+        refuse_without_assembly_rules(interposer_adapter)
+    return None
 
 
 def read_rule_table(path: Union[str, Path]) -> Dict[str, float]:
@@ -282,7 +309,9 @@ def _parse_overrides(adapter_path: Path, table: str) -> Dict[str, float]:
         comment = stripped.startswith("#")
         m = None if comment else pattern.match(line)
         rest = line[m.end("value"):] if m else line
-        if any(t in rest for t in _TABLES):
+        if _GUARD_RE.fullmatch(stripped):
+            why = None  # it sets nothing, and its comment is what the line has to say
+        elif any(t in rest for t in _TABLES):
             why = ("comment names a rule table" if comment or m
                    else f"not a literal {table} override")
         elif m and below_code:
