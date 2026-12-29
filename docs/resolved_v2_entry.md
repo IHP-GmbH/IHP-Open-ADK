@@ -252,7 +252,8 @@ hull only, so a holed outline is refused rather than filled.
   its input and the input hashes are recorded separately.
 - `<id>_assembled.boundaries.json` (1.0.0): the 206/0 outline vertices through
   `g(p)`; `transform.origin_um = g(0) * grid_um`, `rotation_deg` in the legacy
-  convention, `mirror_x = m_d`.
+  convention, `mirror_x = m_d`. `cell` is the die's cell in the assembled GDS: its
+  `top_cell`, or the name KLayout gives it when another cell has that one (`DIE$1`).
 - `<id>_assembled.ixn_methods.json` (1.0.0) and `<id>_assembled.pillars.json`
   (1.1.0 with `methods`): `IXN_spacing`/`IXN_pitch` from the manifest's
   `pitch_rules`, `IXN_pad_size = passiv_opening_um`; pillars from the measured

@@ -476,11 +476,13 @@ def test_every_supported_manifest_version_loads(tmp_path, version):
     no test either. 1.1.0 only adds the optional per-method block this check
     does not read, so both versions have to reach the same verdict.
     """
-    manifest = write_manifest(tmp_path, [], version=version)
+    manifest = write_manifest(
+        tmp_path, [make_pillar(pin_name="A", x=1000.0, y=500.0)], version=version)
     assert pvp.load_pillar_manifest(manifest)["version"] == version
 
     chiplet = write_chiplet(tmp_path, [make_die()])
-    assert run_main(chiplet, manifest) == 0
+    pins = write_pinlist(tmp_path, [("A", 0.0, 0.0)])
+    assert run_main(chiplet, manifest, "--pins", "U1=%s" % pins) == 0
 
 
 def test_manifest_methods_block_is_ignored_not_rejected(tmp_path):
@@ -490,7 +492,8 @@ def test_manifest_methods_block_is_ignored_not_rejected(tmp_path):
     checker does not consume it, and must not start failing on a sidecar that
     carries it.
     """
-    manifest = write_manifest(tmp_path, [], version="1.1.0")
+    manifest = write_manifest(
+        tmp_path, [make_pillar(pin_name="A", x=1000.0, y=500.0)], version="1.1.0")
     data = json.loads(manifest.read_text())
     data["methods"] = {
         "ihp_cupillar": {
@@ -502,7 +505,8 @@ def test_manifest_methods_block_is_ignored_not_rejected(tmp_path):
     manifest.write_text(json.dumps(data, indent=2))
 
     chiplet = write_chiplet(tmp_path, [make_die()])
-    assert run_main(chiplet, manifest) == 0
+    pins = write_pinlist(tmp_path, [("A", 0.0, 0.0)])
+    assert run_main(chiplet, manifest, "--pins", "U1=%s" % pins) == 0
 
 
 @pytest.mark.parametrize("mutation", [
@@ -559,18 +563,94 @@ def test_unknown_ref_exits_2(tmp_path, capsys):
     assert run_main(chiplet, manifest, "--gds-pads", "U9") == 2
 
 
-def test_strict_flags_unchecked_die(tmp_path, capsys):
-    """A die with a connection method and no pad source: warning by
-    default (exit 0), NO_PAD_SOURCE finding with --strict (exit 1)."""
+def test_strict_flags_unchecked_die(tmp_path):
+    """A die with a connection method and no pad source is a NO_PAD_SOURCE
+    finding with --strict (exit 1), also when it is the only die."""
     chiplet = write_chiplet(tmp_path, [make_die()])
     manifest = write_manifest(tmp_path, [make_pillar(pin_name="A")])
-    assert run_main(chiplet, manifest) == 0
-    assert "UNCHECKED" in capsys.readouterr().err
     report_path = tmp_path / "report.json"
     assert run_main(chiplet, manifest, "--strict",
                     "--json", str(report_path)) == 1
     report = json.loads(report_path.read_text())
     assert [f["type"] for f in report["findings"]] == ["NO_PAD_SOURCE"]
+
+
+ONE_WITHOUT_PADS = (
+    "U1 has pillars or a connection method, but no pad list was given for it. "
+    "Give it with --pins REF=PINS_JSON, or with --gds-pads REF to read the "
+    "pads from the die's layout.")
+THREE_WITHOUT_PADS = (
+    "U1, U2 and U3 have pillars or a connection method, but no pad list was "
+    "given for them. Give each one with --pins REF=PINS_JSON, or with "
+    "--gds-pads REF to read the pads from the die's layout.")
+OTHER_DIES = (
+    "the pillar manifest names %s of the .chiplet (its dies: U1). Check that "
+    "both files come from the same export.")
+BARE = [make_die(connection=None)]
+
+
+@pytest.mark.parametrize("dies, pillar_refs, message", [
+    ([make_die()], ["U1"], ONE_WITHOUT_PADS),
+    ([make_die()], [], ONE_WITHOUT_PADS),
+    ([make_die("U1"), make_die("U2"), make_die("U3")], ["U1", "U2", "U3"],
+     THREE_WITHOUT_PADS),
+    (BARE, ["U1"], ONE_WITHOUT_PADS),
+    ([make_die()], ["U9"], OTHER_DIES % "U9, which is no die"),
+    (BARE, ["U9"], OTHER_DIES % "U9, which is no die"),
+    (BARE, ["U9", "U8"], OTHER_DIES % "U8 and U9, which are no dies"),
+], ids=["one die", "one die and no pillar", "three dies", "no method stated",
+        "one die and pillars of another", "pillars of one other die", "pillars of two other dies"])
+def test_nothing_compared_exits_2(tmp_path, capsys, dies, pillar_refs, message):
+    chiplet = write_chiplet(tmp_path, dies)
+    manifest = write_manifest(
+        tmp_path, [make_pillar(ref, pin_name="A") for ref in pillar_refs])
+    report = tmp_path / "report.json"
+    assert run_main(chiplet, manifest, "--json", str(report)) == 2
+    captured = capsys.readouterr()
+    assert captured.err == (
+        "pads_vs_pillars: error: nothing was compared: " + message + "\n")
+    assert captured.out == "" and not report.exists()
+
+
+@pytest.mark.parametrize("others, pillar_refs, left_out", [
+    (["U2"], ["U1", "U2"], "U2, no pad list was given"),
+    ([], ["U1", "U9"], "the pillars of U9, which is no die of the .chiplet"),
+    (["U2"], ["U1", "U8", "U9"],
+     "U2, no pad list was given; the pillars of U8 and U9, which are no dies "
+     "of the .chiplet"),
+], ids=["a die", "pillars of no die", "both"])
+def test_what_was_left_out_is_named_in_place_of_passed(
+        tmp_path, capsys, others, pillar_refs, left_out):
+    chiplet = write_chiplet(
+        tmp_path, [make_die(ref) for ref in ["U1"] + others])
+    manifest = write_manifest(
+        tmp_path, [make_pillar(ref, pin_name="A", x=1000.0, y=500.0)
+                   for ref in pillar_refs])
+    pins = write_pinlist(tmp_path, [("A", 0.0, 0.0)])
+    report_path = tmp_path / "report.json"
+    assert run_main(chiplet, manifest, "--pins", "U1=%s" % pins,
+                    "--json", str(report_path)) == 0
+    last = capsys.readouterr().out.splitlines()[0]
+    assert last.startswith("pads_vs_pillars: 0 finding(s), ")
+    assert last.endswith(
+        ": compared U1, no finding. Not compared: " + left_out + ".")
+    report = json.loads(report_path.read_text())
+    assert report["not_compared"] == others
+    assert report["pillars_of_no_die"] == [
+        ref for ref in pillar_refs if ref not in ["U1"] + others]
+    assert report["summary"]["passed"] is False
+
+
+def test_a_finding_does_not_hide_a_die_that_was_not_compared(tmp_path, capsys):
+    chiplet = write_chiplet(tmp_path, [make_die("U1"), make_die("U2")])
+    manifest = write_manifest(
+        tmp_path, [make_pillar("U1", pin_name="A", x=1050.0, y=500.0)])
+    pins = write_pinlist(tmp_path, [("A", 0.0, 0.0)])
+    assert run_main(chiplet, manifest, "--pins", "U1=%s" % pins) == 1
+    captured = capsys.readouterr()
+    assert "MISALIGNED [U1]" in captured.out and "FAILED" in captured.out
+    assert "WARNING: die 'U2' has a connection method" in captured.err
+    assert "UNCHECKED" in captured.err
 
 
 @pytest.mark.parametrize("bad_tol", ["nan", "-1.0", "inf"])
