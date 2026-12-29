@@ -63,14 +63,21 @@ registry file, set `ADK_REGISTRY_DIR` to the full path of a folder that holds a
 
 ## No chiplet adapter
 
-There is intentionally no chiplet adapter. Chiplet internals are not present in
-the assembled GDS; each chiplet is represented only by `chiplet_boundary`, a
-mechanical outline carried by a per-assembly boundary manifest
-(`<gds-stem>.boundaries.json`) that the runner injects into the deck. The current
-ASM rules treat every chiplet uniformly through that boundary and need nothing
-more. A chiplet-adapter mechanism will be designed only if a real consumer
-appears. See `docs/architecture.md` for the rationale and `docs/layer_registry.md`
-for the boundary's migration off the legacy `exchange0` fab layer.
+There is intentionally no chiplet adapter. The rules know a chiplet only by
+`chiplet_boundary`, a mechanical outline carried by a per-assembly boundary
+manifest (`<gds-stem>.boundaries.json`) that the runner injects into the deck,
+and treat every chiplet alike through it.
+
+The assembled GDS can hold the layouts of the dies too, and a bare
+`polygons(...)` in an interposer adapter reads them with the rest. If a die may
+draw on the layers your attachment openings use, read those layers from the
+interposer alone: take the die cells named in the boundary manifest out of the
+source with `source.select`, as `klayout/drc/rule_decks/wire_bond_pads.drc`
+does. Otherwise a die's own pads are checked as attachment points.
+
+A chiplet-adapter mechanism will be designed only if a real consumer appears.
+See `docs/architecture.md` for the rationale and `docs/layer_registry.md` for
+the boundary's migration off the legacy `exchange0` fab layer.
 
 ## Contract
 
