@@ -96,10 +96,15 @@ python checks/drawn_pillars_vs_pads.py \
 ```
 
 The methods registry says which layers one pillar consists of and how large it
-is on each: the bodies (`layers_3d`), and the opening, the pad and the marker
-of its `fab_anchor`. Each layer is compared by the centre and the size of its
-drawn shape. Shapes inside the cells of the recorded dies are left out, since a
-die draws its own side of the joint on the same layers.
+is on each: the bodies (`layers_3d`), and every layer of its `fab_anchor`. The
+layer `passiv` is the opening. Any other layer NAME is as wide as the opening
+plus twice `fab_params.NAME_enclosure_um`, whatever the name is, and a method
+without that number stops the check (exit 2). Only `dfpad` and `recog` may leave
+it out: they then take the enclosure of the pad metal, `tm2_enclosure_um`. Parts
+that share a layer count as one, the widest. Each layer is compared by the
+centre and the size of its drawn shape. Shapes inside the cells of the recorded
+dies are left out, since a die draws its own side of the joint on the same
+layers.
 
 The largest difference allowed, in x and in y, is half a step of `--grid-um`
 plus one step of the layout's grid: 3.5 nm for 5 nm and 1 nm. Give the
