@@ -28,8 +28,17 @@ Findings: `MISALIGNED`, `PAD_WITHOUT_PILLAR`, `PILLAR_WITHOUT_PAD`,
 beyond tolerance whose pillar is flagged `moved_by_auto_resolve: true`
 demotes to a warning: the producer's collision auto-resolve shifted that
 bump away from its pad on purpose, so the deviation is expected and must
-not fail the check. Exit codes: 0 clean, 1 findings, 2
+not fail the check. Exit codes: 0 no findings, 1 findings, 2
 usage/validation/tooling errors.
+
+A die that has pillars or a connection method needs a pad source. Without one it
+is not compared: a warning says so, and with `--strict` it is a `NO_PAD_SOURCE`
+finding (exit 1). Pillars of a device that is no die of the `.chiplet` are not
+compared either, and a warning says so. The report lists both, in `not_compared`
+and `pillars_of_no_die`, and its `passed` is then false. When there is no
+finding, the last line names them in place of `PASSED`. When there was something
+to compare and no pad list was given for any die, the check could not be run and
+ends with exit code 2, unless `--strict` already made findings of it.
 
 ## dies_vs_placement.py
 

@@ -46,6 +46,20 @@ the words of three descriptions; no rule value changes.
   `IXN.b` and `IXN.e` as not checked, in the report and after the result.
   `run_drc.py` also says after every result that a die over the interposer's edge
   is not checked (`ASM.h`; the report has no category for it). Exit codes stay.
+- `bridges/assembly_lvs/resolved_v2_entry.py` names each die's cell in the
+  boundary manifest as it stands in the assembled GDS. When the die's top cell was
+  named like the interposer's or the assembly's, the manifest named that cell. The
+  deck then did not read the interposer's wire-bond pads, and `ASM.g` missed one
+  too near to a die. Two different dies with one name could give a false `ASM.g`.
+- `checks/pads_vs_pillars.py` no longer prints `PASSED` over dies or pillars it did
+  not compare. With no pad list for any die that needs one, or with a pillar
+  manifest of another assembly, it printed `PASSED` over 0 devices and ended with
+  0; that is exit code 2 now, or a finding with `--strict` as before. When it
+  compared some dies without a finding, the exit code stays 0 and the last line
+  names what was left out. The report has it in `not_compared` and
+  `pillars_of_no_die`, with `passed` false. The command that
+  `resolved_v2_entry.py` prints for this check gives each die's pads; since
+  v2026.11 it gave none and compared nothing.
 - Added `checks/dies_vs_placement.py`, which compares the dies drawn in a
   finished assembly GDS with the places its `.chiplet` records. A die that is
   moved, turned, mirrored in another way, missing, drawn without a record or
