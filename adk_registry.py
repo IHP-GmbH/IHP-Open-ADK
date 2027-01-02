@@ -52,9 +52,10 @@ CLI wrapper maps them:
 
 * :class:`IdLookupError`      -> ``1`` (caller: unknown id, malformed id, or a
                                  path where an id is required).
-* :class:`RegistrySourceError`-> ``5`` (a registry that is absent, unreadable,
-                                 malformed, or maps a root to a non-directory:
-                                 a source that cannot be used).
+* :class:`RegistrySourceError`-> ``5`` (a registry that is absent, unreadable or
+                                 malformed, a malformed id in it included, or
+                                 that maps a root to a non-directory or an
+                                 adapter to no readable file).
 * :class:`RegistryVersionError`-> ``6`` (a registry declares a major this code
                                  must not read).
 
@@ -67,6 +68,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
@@ -78,6 +80,7 @@ __all__ = [
     "RegistryError",
     "IdLookupError",
     "RegistrySourceError",
+    "AdapterFileError",
     "RegistryVersionError",
     "EXIT_USAGE",
     "EXIT_SOURCE",
@@ -141,9 +144,28 @@ class IdLookupError(RegistryError):
 
 
 class RegistrySourceError(RegistryError):
-    """The registry is unusable as a source: absent (when required),
-    unreadable, malformed, or it maps a root to something that is not a
-    directory. A CLI boundary maps this to exit ``5``."""
+    """The registry, or a target it names, is unusable: the registry file is
+    absent (when required), unreadable or malformed, or it maps a root to
+    something that is not a directory. A CLI boundary maps this to exit
+    ``5``."""
+
+
+class AdapterFileError(RegistrySourceError):
+    """The file one adapter id maps to is not there, or cannot be read. The
+    registry itself is usable, so a caller that does not need this id may go on
+    without it; any other :class:`RegistrySourceError` must stop it."""
+
+    def __init__(self, adapter_id: str, path: Path, source: Path,
+                 read_error: Optional[str] = None):
+        self.adapter_id = adapter_id
+        self.path = path
+        self.source = source
+        #: Why the file cannot be read, or None when there is no file.
+        self.read_error = read_error
+        fault = (f"cannot be read: {read_error}" if read_error
+                 else "is not a file")
+        super().__init__(f"adapter {adapter_id!r} maps to {path}, which "
+                         f"{fault} (registry: {source}).")
 
 
 class RegistryVersionError(RegistryError):
@@ -275,17 +297,32 @@ def _check_major(data: dict, path: Path) -> None:
         )
 
 
+def _is_file(path: Path) -> bool:
+    """Whether there is a file at ``path``. Raises OSError where that cannot be
+    told, as in a folder that may not be read; ``Path.is_file`` does not do so
+    in every Python version."""
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
 def _load_one(path: Path, required: bool) -> Optional[dict]:
     """Load one registry file, or None when an optional layer is absent."""
-    if not path.is_file():
-        if required:
-            raise RegistrySourceError(f"registry file not found: {path}")
-        return None
     try:
-        text = path.read_text()
+        if not _is_file(path):
+            if required:
+                raise RegistrySourceError(f"registry file not found: {path}")
+            return None
+        text = path.read_text(encoding="utf-8")
         data = json.loads(text)
     except OSError as exc:
         raise RegistrySourceError(f"{path}: cannot read registry: {exc}")
+    except UnicodeDecodeError as exc:
+        raise RegistrySourceError(
+            f"{path}: registry is not UTF-8 text: invalid byte at position "
+            f"{exc.start}"
+        )
     except json.JSONDecodeError as exc:
         raise RegistrySourceError(f"{path}: registry is not valid JSON: {exc}")
     if not isinstance(data, dict):
@@ -331,6 +368,12 @@ def _merged() -> Dict[str, Dict[str, Tuple[str, Path]]]:
                     f"{type(table).__name__}."
                 )
             for key, value in table.items():
+                if not _ID_RE.match(key):
+                    raise RegistrySourceError(
+                        f"{path}: {_NS_KEY[ns]}[{key!r}] is not a valid id: "
+                        f"use letters, digits, '_', '.' and '-', and start "
+                        f"with a letter, a digit or '_'."
+                    )
                 if not isinstance(value, str):
                     raise RegistrySourceError(
                         f"{path}: {_NS_KEY[ns]}[{key!r}] must be a string "
@@ -345,7 +388,8 @@ def _to_path(value: str, source: Path) -> Path:
     p = Path(value)
     if not p.is_absolute():
         p = source.parent / p
-    return p.resolve()
+    # Not Path.resolve(), which raises on a link that points at itself.
+    return Path(os.path.realpath(p))
 
 
 def _resolve(namespace: str, id_: str) -> Resolution:
@@ -385,15 +429,21 @@ def resolve_root(root_id: str) -> Resolution:
 def resolve_adapter(adapter_id: str) -> Resolution:
     """Resolve an ``adapter`` id to a vetted ``.drc`` file.
 
-    A known id whose file is missing is a :class:`RegistrySourceError`
-    (exit ``5``); an unknown id is an :class:`IdLookupError` (exit ``1``).
+    A known id whose file is missing or cannot be read is an
+    :class:`AdapterFileError` (exit ``5``); an unknown id is an
+    :class:`IdLookupError` (exit ``1``).
     """
     res = _resolve("adapter", adapter_id)
-    if not res.value.is_file():
-        raise RegistrySourceError(
-            f"adapter {adapter_id!r} maps to {res.value}, which is not a file "
-            f"(registry: {res.source})."
-        )
+    try:
+        there = _is_file(res.value)
+    except OSError as exc:
+        raise AdapterFileError(adapter_id, res.value, res.source,
+                               (exc.strerror or str(exc)).lower()) from exc
+    if not there:
+        raise AdapterFileError(adapter_id, res.value, res.source)
+    if not os.access(res.value, os.R_OK):
+        raise AdapterFileError(adapter_id, res.value, res.source,
+                               "permission denied")
     return res
 
 

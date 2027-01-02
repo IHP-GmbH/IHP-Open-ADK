@@ -5,7 +5,6 @@ Byte-diff against a golden DRU; coverage of CLI, adapter override parsing,
 and adapter-applied rendering.
 """
 
-import json
 import re
 import subprocess
 import sys
@@ -23,6 +22,7 @@ if str(ADK_ROOT) not in sys.path:
     sys.path.insert(0, str(ADK_ROOT))
 
 import adk_registry  # noqa: E402
+from conftest import write_registry  # noqa: E402
 from generate_assembly_dru import (  # noqa: E402
     _apply_overrides,
     _format_mm,
@@ -178,9 +178,7 @@ def test_main_refuses_an_adapter_it_cannot_read(tmp_path):
         "drc_rules['ASM_b'] = 30.0 + foo\n"  # computed expression
         "drc_rules['asm_b'] = 25.0\n"        # lowercase: schema-invalid key
     )
-    (reg_dir / "registry.json").write_text(json.dumps({
-        "schema": "adk-registry", "version": "1.0",
-        "adapters": {"weird_overrides": "weird.drc"}}))
+    write_registry(reg_dir / "registry.json", {"weird_overrides": "weird.drc"})
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path),
            "ADK_REGISTRY_DIR": str(reg_dir), "XDG_CONFIG_HOME": str(tmp_path / "xdg")}
     proc = subprocess.run(

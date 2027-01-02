@@ -31,7 +31,7 @@ import pytest
 
 # The exporter's vendored chiplet_format_io reader needs PyYAML. Skip this
 # module (instead of erroring the whole collection) where it is missing.
-pytest.importorskip("yaml", reason="chiplet2dbx needs PyYAML")
+yaml = pytest.importorskip("yaml", reason="chiplet2dbx needs PyYAML")
 
 ADK_ROOT = Path(__file__).resolve().parents[1]
 if str(ADK_ROOT / "openroad") not in sys.path:
@@ -661,6 +661,51 @@ def test_bump_rows_face_up_not_mirrored():
     assert "A0 BUMP_BUMP25 50 50 - -" in text
 
 
+class _StubGenerator:
+    """The interconnect PDK's LEF generator, as far as macro names go."""
+    @staticmethod
+    def render_bump_lef(method_id, layer_name, *, macro_name):
+        return "MACRO %s\n" % macro_name
+
+
+# Per case, each die's method, its technology and the macro it must get.
+@pytest.mark.parametrize("dies", [
+    pytest.param({"DIE_A": ("bump25", "techb", "BUMP_BUMP25__techb"),
+                  "DIE_B": ("bump25", "techc", "BUMP_BUMP25__techc"),
+                  "DIE_C": ("bump40", "techb", "BUMP_BUMP40")},
+                 id="one-method-shared-one-not"),
+    pytest.param({"DIE_A": ("bump25", "techb", "BUMP_BUMP25"),
+                  "DIE_B": ("bump25", "techb", "BUMP_BUMP25")},
+                 id="one-technology"),
+    pytest.param({"DIE_A": ("bump25", "techb", "BUMP_BUMP25"),
+                  "DIE_B": ("bump40", "techc", "BUMP_BUMP40")},
+                 id="a-method-per-technology"),
+])
+def test_bump_macro_carries_the_technology_only_when_its_method_is_shared(
+        tmp_path, monkeypatch, dies):
+    """Each die's bump map and bump LEF name the same macro."""
+    monkeypatch.setattr(chiplet2dbx, "_bump_lef_generator", _StubGenerator)
+    assembly = base_assembly()
+    assembly["technologies"]["techc"] = {"dbu": 0.001}
+    interposer, template = assembly["components"][:2]
+    assembly["components"] = [interposer]
+    for ref, (method, technology, _macro) in dies.items():
+        die = copy.deepcopy(template)
+        die.update(id=ref, top_cell=ref, technology=technology, connection=method)
+        die["position"]["z"] = {"bump25": 35.0, "bump40": 50.0}[method]
+        assembly["components"].append(die)
+    chiplet2dbx.export_3dblox(assembly, tmp_path,
+                              die_pins={ref: d1_pins() for ref in dies},
+                              die_boxes=centred(assembly))
+    for ref, (method, technology, macro) in dies.items():
+        bmap, = tmp_path.glob("%s__*.bmap" % ref)
+        rows = [line.split() for line in bmap.read_text().splitlines()
+                if not line.startswith("#")]
+        assert {row[1] for row in rows} == {macro}
+        lef = tmp_path / ("%s__%s.lef" % (method, technology))
+        assert lef.read_text() == "MACRO %s\n" % macro
+
+
 def test_def_splits_by_method_with_pins():
     assembly = bump_assembly()
     clone = copy.deepcopy(assembly["components"][1])
@@ -716,7 +761,7 @@ def test_pins_without_connection_fail():
 
 
 def test_macro_naming_matches_generator():
-    """adk's bmap cell column must match the interconnect PDK generator."""
+    """The default macro name must be the interconnect PDK generator's."""
     try:
         generator = chiplet2dbx._bump_lef_generator()
     except ExportError:
@@ -1998,7 +2043,7 @@ def _skip_without_openroad_image(request):
         pytest.skip("docker or the pinned %s image is not available" % DOCKER_IMAGE)
 
 ACCEPT_TCL = """\
-read_3dbx %s
+%s
 puts "READ_3DBX_OK"
 check_3dblox
 puts "CHECK_3DBLOX_OK"
@@ -2006,9 +2051,10 @@ exit
 """
 
 
-def _run_openroad(workdir: Path, dbx_name: str, ok: bool = True) -> str:
+def _run_openroad(workdir: Path, dbx_name: str, ok: bool = True,
+                  read: str = "read_3dbx %s") -> str:
     tcl = workdir / "accept.tcl"
-    tcl.write_text(ACCEPT_TCL % dbx_name)
+    tcl.write_text(ACCEPT_TCL % (read % dbx_name))
     # The image runs as an unprivileged user; pytest tmp dirs are 0700, so
     # run with the host uid to keep the mounted workdir readable. The caps
     # keep a runaway run from taking a shared host.
@@ -2040,34 +2086,98 @@ def test_live_check_3dblox_synthetic(tmp_path):
     _assert_clean(_run_openroad(tmp_path, dbx.name))
 
 
-#: Metal_Test.gds's top-cell bbox, the die of both demo dies: its GDS origin
-#: is not the outline's centre (31.202 um off in y).
+#: The frame of both demo dies: the GDS origin is not the outline's centre
+#: (31 um off in y), so a die placed by its origin alone lands beside its place.
+DEMO_DIE_BOX = [-389.0, -1299.0, 389.0, 1361.0]
+DEMO_PINS = [
+    {"name": "GND", "x_um": -200.0, "y_um": -1100.0},
+    {"name": "GND", "x_um": 200.0, "y_um": -1100.0},
+    {"name": "RF_IN", "x_um": -200.0, "y_um": 1150.0},
+    {"name": "RF_OUT", "x_um": 200.0, "y_um": 1150.0},
+]
+
+
+def _demo_chiplet(tmp_path):
+    """Two dies of one layout on two attachment methods, one of them turned,
+    and an interposer with wire-bond pads: written to a file and read back."""
+    mount = 10.81
+
+    def die(ident, method, stack, x, turn):
+        return {"id": ident, "type": "die", "anchor": "gds_origin", "technology": "sg13g2",
+                "connection": method, "orientation": "flip_chip",
+                "layout": "chiplets/demo_die.gds", "top_cell": "DEMO_DIE",
+                "dimensions": {"width": 778.0, "height": 2660.0, "thickness": 300.0},
+                "position": {"x": x, "y": 2800.0, "z": mount + stack},
+                "rotation": {"z": turn}}
+
+    assembly = {
+        "format_version": "1.0",
+        "assembly": {"name": "wire_bond_demo", "units": "um"},
+        "technologies": {"intm4tm2": {"dbu": 0.001}, "sg13g2": {"dbu": 0.001}},
+        "connection_stacks": {
+            "cupillar_opt1": {"layers": [
+                {"name": "CuPillar", "material": "Cu", "height": 28.0, "diameter": 44.0},
+                {"name": "SnAgCap", "material": "SnAg", "height": 16.0, "diameter": 44.0}]},
+            "cupillar_opt3": {"layers": [
+                {"name": "CuPillar", "material": "Cu", "height": 42.0, "diameter": 54.0},
+                {"name": "SnAgCap", "material": "SnAg", "height": 19.0, "diameter": 54.0}]}},
+        "components": [
+            {"id": "interposer", "type": "interposer", "anchor": "bbox_center",
+             "technology": "intm4tm2", "layout": "demo_interposer.gds", "top_cell": "INTERPOSER",
+             "dimensions": {"width": 6492.0, "height": 5602.0, "thickness": 13.83},
+             "position": {"x": 3246.0, "y": 2801.0, "z": 0.0},
+             "attachment_surface_z": mount,
+             "io_pads": [
+                 {"id": "J1", "io_class": "wire_bond", "net": "gnd", "layer": "TopMetal2",
+                  "position": {"x": 500.0, "y": 1148.0}, "size": {"x": 100.0, "y": 100.0}}]},
+            die("U1", "cupillar_opt1", 44.0, 1700.0, 0.0),
+            die("U2", "cupillar_opt3", 61.0, 4600.0, 90.0)],
+    }
+    path = tmp_path / "wire_bond_demo.chiplet"
+    path.write_text(yaml.safe_dump(assembly, sort_keys=False))
+    return chiplet2dbx.load_chiplet(path)
+
+
+#: Metal_Test.gds's top-cell bbox, the die of the two-die example that
+#: adk-tools' openroad/verify-live.sh gives these tests.
 METAL_TEST_BOX = [-389.0, -1298.798, 389.0, 1361.202]
 
 
-def _demo_boxes(assembly):
+def _demo(tmp_path):
+    """The assembly, die boxes and pin lists of the demo: the design named by
+    CHIPLET2DBX_DEMO_CHIPLET and CHIPLET2DBX_DEMO_PINS, else the one above."""
+    given = [os.environ.get("CHIPLET2DBX_DEMO_" + name) for name in ("CHIPLET", "PINS")]
+    if not any(given):
+        assembly, box, pins = _demo_chiplet(tmp_path), DEMO_DIE_BOX, DEMO_PINS
+    else:
+        assert all(given), "a demo design needs both its .chiplet and its pins.json"
+        assembly, box, pins = chiplet2dbx.load_chiplet(given[0]), METAL_TEST_BOX, Path(given[1])
     dies = [c for c in assembly["components"] if c["type"] == "die"]
-    if any(c.get("top_cell") != "Metal_Test" for c in dies):
-        pytest.skip("the demo's dies are not Metal_Test; no box for them")
-    return {str(c["id"]): METAL_TEST_BOX for c in dies}
+    if any(given):
+        assert {c.get("top_cell") for c in dies} == {"Metal_Test"}, "no box for this die"
+    ids = [str(c["id"]) for c in dies]
+    return assembly, dict.fromkeys(ids, box), dict.fromkeys(ids, pins)
 
 
-def _demo_chiplet_path():
-    env = os.environ.get("CHIPLET2DBX_DEMO_CHIPLET")
-    demo = Path(env) if env else (
-        ADK_ROOT.parent / "kicad_designs" / "interposer_wire_bonding_demo"
-        / "interposer_wire_bonding_demo.chiplet")
-    return demo if demo.is_file() else None
+def test_a_given_demo_design_is_the_one_tested(tmp_path, monkeypatch):
+    given = tmp_path / "given.chiplet"
+    _demo_chiplet(tmp_path)
+    text = (tmp_path / "wire_bond_demo.chiplet").read_text()
+    given.write_text(text.replace("DEMO_DIE", "Metal_Test").replace("id: U1", "id: LEFT"))
+    monkeypatch.setenv("CHIPLET2DBX_DEMO_CHIPLET", str(given))
+    monkeypatch.setenv("CHIPLET2DBX_DEMO_PINS", str(tmp_path / "pins.json"))
+    _assembly, boxes, pins = _demo(tmp_path)
+    assert boxes == {"LEFT": METAL_TEST_BOX, "U2": METAL_TEST_BOX}
+    assert set(pins.values()) == {tmp_path / "pins.json"}
+    monkeypatch.delenv("CHIPLET2DBX_DEMO_PINS")
+    with pytest.raises(AssertionError, match="needs both"):
+        _demo(tmp_path)
 
 
 @needs_openroad_image
 def test_live_check_3dblox_wire_bond_demo(tmp_path):
-    demo = _demo_chiplet_path()
-    if demo is None:
-        pytest.skip("wire-bond demo .chiplet not available")
-    assembly = chiplet2dbx.load_chiplet(demo)
-    dbv, dbx, _ = chiplet2dbx.export_3dblox(assembly, tmp_path,
-                                            die_boxes=_demo_boxes(assembly))
+    assembly, boxes, _pins = _demo(tmp_path)
+    dbv, dbx, _ = chiplet2dbx.export_3dblox(assembly, tmp_path, die_boxes=boxes)
     _assert_clean(_run_openroad(tmp_path, dbx.name))
 
 
@@ -2083,11 +2193,11 @@ def test_live_linter_sees_geometry(tmp_path):
     assert "ODB-0273" in output, output
 
 
-def _export_with_bumps(assembly, tmp_path, die_pins, die_boxes=None):
+def _export_with_bumps(assembly, tmp_path, die_pins, die_boxes=None, **kwargs):
     try:
         return chiplet2dbx.export_3dblox(
             assembly, tmp_path, die_pins=die_pins,
-            die_boxes=die_boxes or centred(assembly))
+            die_boxes=die_boxes or centred(assembly), **kwargs)
     except ExportError as exc:
         if "bump LEF generator" in str(exc):
             pytest.skip("interconnect_pdk sibling checkout not available")
@@ -2119,6 +2229,24 @@ def test_live_check_3dblox_with_bumps(tmp_path):
     _assert_clean(_run_openroad(tmp_path, dbx.name))
 
 
+def two_technology_bump_assembly():
+    """live_bump_assembly with both dies on one method, in two technologies."""
+    assembly = live_bump_assembly()
+    assembly["technologies"]["techc"] = {"dbu": 0.001}
+    d2 = assembly["components"][2]
+    d2.update(technology="techc", connection="cupillar_opt1")
+    d2["position"]["z"] = 54.0
+    return assembly
+
+
+@needs_openroad_image
+def test_live_one_method_in_two_technologies(tmp_path):
+    """With one macro name for both technologies OpenROAD stops (ODB-0532)."""
+    _dbv, dbx, _extra = _export_with_bumps(
+        two_technology_bump_assembly(), tmp_path, {"D1": d1_pins(), "D2": d1_pins()})
+    _assert_clean(_run_openroad(tmp_path, dbx.name))
+
+
 @needs_openroad_image
 def test_live_bump_alignment_sees_bumps(tmp_path):
     """Negative control: a bump outside its region must trip ODB-0463."""
@@ -2145,16 +2273,8 @@ def test_unknown_manifest_method_fails_loudly(tmp_path):
 
 @needs_openroad_image
 def test_live_check_3dblox_demo_with_bumps(tmp_path):
-    demo = _demo_chiplet_path()
-    pins = os.environ.get("CHIPLET2DBX_DEMO_PINS")
-    pins = Path(pins) if pins else (
-        ADK_ROOT.parent / "adk-tools" / "examples" / "two_die_interposer"
-        / "chiplets" / "metal_test_chiplet.pins.json")
-    if demo is None or not pins.is_file():
-        pytest.skip("wire-bond demo .chiplet or pins.json not available")
-    assembly = chiplet2dbx.load_chiplet(demo)
-    dbv, dbx, _ = _export_with_bumps(
-        assembly, tmp_path, {"U1": pins, "U2": pins}, _demo_boxes(assembly))
+    assembly, boxes, pins = _demo(tmp_path)
+    dbv, dbx, _ = _export_with_bumps(assembly, tmp_path, pins, boxes)
     _assert_clean(_run_openroad(tmp_path, dbx.name))
 
 

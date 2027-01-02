@@ -1,11 +1,74 @@
 # Changelog
 
-All notable changes to the ADK are recorded here. Versions track the adapter
-contract; the `VERSION` file and the `version` keys in `config/*.json` should
-match the latest released entry.
+All notable changes to the ADK are recorded here. The number in `VERSION` is
+the number of the latest entry with a number. The `version` keys in
+`config/*.json` are the number of those four files: they are equal to each
+other, and move when one of the files changes.
 
-## Unreleased
+## 0.4.0
 
+Three assembly rules see more than they did: a layout with dies that share an
+edge, with openings that touch, or with small openings nearer than the pitch,
+passed before and is a finding now. All four `config/*.json` move to 0.3.1, for
+the words of three descriptions; no rule value changes.
+
+- `ASM.b` reports two dies that share an edge, turned dies too. It used to read
+  them as one outline and found nothing; dies that meet at a corner were found.
+- `ASM.b` measures each pair of dies. It no longer reports a narrow slot or notch
+  in the outline of one die. It finds two sharp corners that come too near.
+- `IXN.b` (also per method and `.unclaimed`) reports openings that touch or
+  overlap. They reach the deck as one polygon, and it found nothing. A single
+  opening that is longer than it is wide, has an inward corner, or is twice as
+  wide as `IXN_pad_size` is reported too, since a method has one opening size.
+- `IXN.e` (also per method and `.unclaimed`) measures the pitch between the
+  centres of the drawn openings. It used to test the gap against `IXN_pitch`
+  less `IXN_pad_size`, so openings smaller than `IXN_pad_size` passed below the
+  pitch, and larger ones failed at a legal pitch. An opening across a die's edge
+  is measured at the centre of its whole outline.
+- An interconnect adapter that leaves out `IXN_spacing`, `IXN_pitch` or
+  `IXN_pad_size` stops the deck (exit 2), and the missing number is named. It
+  used to be judged with the number of the IHP copper pillar (40, 75, 35 um),
+  without a word, so bumps too near for their own process could pass. If you
+  wrote an adapter, look whether all three stand in it, and run its layouts
+  again if one did not. The shipped adapters state all three.
+- The deck stops at a value nobody can use, and names the file that set it: a
+  bump number that is not a number larger than 0, in an adapter or a per-method
+  file (`'90'` in quotes was accepted, write `90`); a name that is no rule value,
+  such as `ASM_B` or `IXN_Spacing`; an `ASM_*` value that is negative or not a
+  number. A misspelled name was ignored. An unusable `IXN_spacing` or `ASM_*` was
+  read as 0 or less, and the rule found nothing.
+- When no adapter sets `ASM_b`, `ASM_e` or `ASM_g`, the DRC says at its end which
+  of these rules ran with the ADK's own number, and the number. Findings, report
+  and exit code stay. Inside an adapter, `drc_rules['ASM_b']` reads the ADK's
+  number as before; every other way of reading the table (`key?`, `fetch`, `each`,
+  `transform_values!`, `merge!` with a block) now sees only what an adapter has set.
+- A run without an interconnect adapter and without a per-method file lists
+  `IXN.b` and `IXN.e` as not checked, in the report and after the result.
+  `run_drc.py` also says after every result that a die over the interposer's edge
+  is not checked (`ASM.h`; the report has no category for it). Exit codes stay.
+- `bridges/assembly_lvs/resolved_v2_entry.py` names each die's cell in the
+  boundary manifest as it stands in the assembled GDS. When the die's top cell was
+  named like the interposer's or the assembly's, the manifest named that cell. The
+  deck then did not read the interposer's wire-bond pads, and `ASM.g` missed one
+  too near to a die. Two different dies with one name could give a false `ASM.g`.
+- `checks/pads_vs_pillars.py` no longer prints `PASSED` over dies or pillars it did
+  not compare. With no pad list for any die that needs one, or with a pillar
+  manifest of another assembly, it printed `PASSED` over 0 devices and ended with
+  0; that is exit code 2 now, or a finding with `--strict` as before. When it
+  compared some dies without a finding, the exit code stays 0 and the last line
+  names what was left out. The report has it in `not_compared` and
+  `pillars_of_no_die`, with `passed` false. The command that
+  `resolved_v2_entry.py` prints for this check gives each die's pads; since
+  v2026.11 it gave none and compared nothing.
+- Added `checks/dies_vs_placement.py`, which compares the dies drawn in a
+  finished assembly GDS with the places its `.chiplet` records. A die that is
+  moved, turned, mirrored in another way, missing, drawn without a record or
+  drawn with other shapes is a finding (exit 1). See `checks/README.md`.
+- Added `checks/drawn_pillars_vs_pads.py`, which compares the pillars and solder
+  bumps drawn in a finished assembly GDS with the die pads and with the pillar
+  record. One that is moved, missing, incomplete, of another size, drawn without
+  a pad or recorded otherwise is a finding (exit 1). The layers and their sizes
+  are those the methods registry states, under any name.
 - `checks/assembly_admission.py --profile strict` needs strict admission API
   revision 5 (`chiplet-format-io` 1.43.0) and no longer accepts revision 4. The
   revision 5 reader reads die contract 1.3, where a supply domain may state its
@@ -27,10 +90,46 @@ match the latest released entry.
   without a contract is refused; there is no fallback to centring.
   `--list-layouts` prints the layouts those contracts are checked against,
   resolved as the `.chiplet` names them, for a launcher to mount.
+- `chiplet2dbx.py` gives each technology its own bump macro,
+  `BUMP_<METHOD>__<technology>`, when dies of more than one technology use the
+  same connection method. The bump LEFs of those technologies used to define
+  one macro name, and OpenROAD stopped with ODB-0532 on reading the export.
+  Every other export is unchanged.
+- `chiplet2dbx.py --pillars PILLARS_JSON` gives the interposer its bumps, from
+  the assembly's pillar manifest, each on the net the design gives its pad.
+  OpenROAD compared the dies' bumps with nothing before, so two swapped dies or
+  a die off its place passed `check_3dblox`. The export adds a system top
+  `<name>.v` and `<name>.check.tcl`, which runs the check with an alignment
+  rule of 1 um per connection method, set up here for the bumps; without that
+  rule OpenROAD compares nets only where a pad and a pillar have the same
+  position, and the script prints at how many. `--netlist CHIPLET` takes the
+  nets of the design for an assembly that has none. A flipped die without
+  pillars, without a pin list, or with names that do not agree is refused.
+  Without these options the export is unchanged, but for a pin list with the
+  names `a`, `a`, `a_2`: its bump map named two bumps `a_2`, and no longer does.
+- The reader of the pillar manifest moved to `openroad/pillar_manifest.py`;
+  `checks/pads_vs_pillars.py` uses it and keeps its function and its messages.
+- `run_drc.py` runs on when a registry of yours names an adapter whose file is
+  gone or cannot be read, and the run does not use it: one line names the entry
+  that was left out. A missing file used to stop every run, with the shipped
+  adapters too. Selecting such an entry ends with exit 5.
+- `run_drc.py --list-adapters` marks such an entry and goes on. For a registry
+  file that is broken as a whole it says which file and where, and exits 5 (6 for
+  a version it does not read). It used to end in a traceback. A registry file that
+  is not UTF-8 text, or lies in a folder you may not read, is exit 5 in a DRC run
+  too; that was a traceback as well.
+- CHANGED EXIT CODE: an id of a wrong form in a registry file, such as
+  `my/bumps`, makes the whole file broken: exit 5, with the file named. For one
+  among the adapters `run_drc.py` used to exit 1, its code for findings too.
+  Every reader of the registry now refuses such a file, also when the id is among
+  the roots or interpreters, or when it asks for another id.
 - BREAKING: `chiplet2dbx.py` refuses a `gds_origin` die exported without
   `--views` unless `--contract REF=DIR` gives its die contract (in the API,
   `die_boxes=`). A command line or caller that exported such a die before
   now stops with an error naming the die and the option to add.
+- BREAKING: `chiplet2dbx.py` refuses an interposer that seats dies and declares
+  no `attachment_surface_z`. It used to take `dimensions.thickness`, which is
+  the body of the interposer and not the plane the dies stand on.
 
 ## 0.3.0 - 2026-11-06
 
@@ -274,7 +373,7 @@ Also in this release, landed since 0.2.0:
   only at lookup), matching `chiplet.schema.json`'s `*.adapter` pair; a parity
   test runs the shared chiplet-spec oracle
   (`tests/fixtures/adapter_id_cases.json`) so the ADK, the KiCad plugin,
-  chiplet-studio and the Mosaic engine reject the same set.
+  chiplet-studio and other readers of the format reject the same set.
 - Hardened the frame-contract handling shared with the interposer pipeline.
   `checks/pads_vs_pillars.py` now validates each die's `anchor:`: it supports
   only `gds_origin` (die-local pads + `position`, its existing transform); a die

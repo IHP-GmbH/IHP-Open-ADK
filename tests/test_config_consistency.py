@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Config registry consistency: version sync + JSON-Schema conformance.
 
-Pure-Python (no klayout CLI), so these run on every CI. They pin (1) the
-CHANGELOG's stated invariant that VERSION and the config version keys track the
-latest released entry -- the check that would have caught the 0.1.0/0.2.0 skew
-this audit fixed -- and (2) each config against its committed schema, so the
+Pure-Python (no klayout CLI), so these run on every CI. They pin (1) what the
+CHANGELOG states of the numbers: VERSION and CITATION.cff are the latest entry
+with a number, and the version key of every config is CONFIG_VERSION;
+and (2) each config against its committed schema, so the
 shipped schema files (which the umbrella Dockerfile bakes) cannot drift from the
 data they describe.
 """
@@ -17,31 +17,36 @@ import pytest
 ADK_ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ADK_ROOT / "config"
 SCHEMA = CONFIG / "schema"
+# The number of the config files, which other tools compare. It moves when one of
+# them changes, not with VERSION; change it here together with the files.
+CONFIG_VERSION = "0.3.1"
 
 
-def _latest_released_changelog_version() -> str:
+def _latest_changelog_version() -> str:
     text = (ADK_ROOT / "CHANGELOG.md").read_text()
-    # The first '## X.Y.Z' heading is the latest release (Unreleased has none).
+    # The first '## X.Y.Z' heading is the latest entry with a number.
     m = re.search(r"^##\s+(\d+\.\d+\.\d+)\b", text, re.MULTILINE)
-    assert m, "No released '## X.Y.Z' heading found in CHANGELOG.md"
+    assert m, "No '## X.Y.Z' heading found in CHANGELOG.md"
     return m.group(1)
 
 
 def test_version_file_matches_changelog():
     assert (ADK_ROOT / "VERSION").read_text().strip() == \
-        _latest_released_changelog_version()
+        _latest_changelog_version()
 
 
-@pytest.mark.parametrize("name", [
-    "layers.json", "rule_params.json", "interconnect.json", "chiplet_pads.json",
-])
-def test_config_version_matches_changelog(name):
-    expected = _latest_released_changelog_version()
-    data = json.loads((CONFIG / name).read_text())
-    assert data["version"] == expected, (
-        f"{name} version {data['version']!r} != latest released {expected!r} "
-        f"(CHANGELOG.md states VERSION and config version keys must match it)"
-    )
+def test_citation_states_the_version():
+    found = re.findall(r'^version: "([^"]*)"$',
+                       (ADK_ROOT / "CITATION.cff").read_text(), re.MULTILINE)
+    assert found == [(ADK_ROOT / "VERSION").read_text().strip()]
+
+
+def test_config_versions():
+    versions = {path.name: json.loads(path.read_text()).get("version")
+                for path in sorted(CONFIG.glob("*.json"))}
+    assert versions == dict.fromkeys(
+        ("chiplet_pads.json", "interconnect.json", "layers.json", "rule_params.json"),
+        CONFIG_VERSION)
 
 
 @pytest.mark.parametrize("config,schema", [

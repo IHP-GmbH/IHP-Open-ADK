@@ -58,8 +58,12 @@ expected. The in-image verify gate has the binary and runs everything.
   DRU generator. Regenerate with
   `python ../kicad/dru/generate_assembly_dru.py > golden/assembly_rules.dru.golden`.
 
+- `test_adapter_numbers.py`: the numbers an adapter or a per-method file states
+  are the ones that judge. One that is left out, misspelled or unusable stops the
+  deck and is named with its file; the rules a run did not check are listed, and
+  so are those that ran with the ADK's own number.
 - `test_drc_regression.py`: runs the runner via subprocess against each fixture
-  and asserts the expected ASM rule set (ASM.a overlap, ASM.b spacing, ASM.e min
+  and asserts the expected ASM rule set (ASM.a overlap, ASM.b spacing and dies that touch, ASM.e min
   area, ASM.f pad-outside, ASM.g die edge to wire-bond pad, with the die's own
   pads pruned, a pad under a die and in a carrier subcell read, and a refusal
   when a manifest die cell is not in the layout; ASM.g not applicable for an
@@ -72,7 +76,9 @@ expected. The in-image verify gate has the binary and runs everything.
 
 - `test_interconnect_axis.py`: the optional second adapter axis. Without
   `--interconnect-adapter` no IXN rule runs; with one, bump-to-bump IXN.b/IXN.e
-  run over the attachment pads. Method modularity: the same 20 um-spacing
+  run over the attachment pads. The pitch is held at its limit for small, large,
+  round and diagonal openings, in each of the three places IXN.e runs, and so are
+  openings that touch or overlap for IXN.b. Method modularity: the same 20 um-spacing
   geometry fails under `ihp_cupillar` and passes under `vendorx_microbump`.
   Per-method mode (`--interconnect-methods`) scopes each method's numbers to its
   dies' pads, applies a conservative cross-method spacing (IXN.x), and falls
@@ -93,6 +99,11 @@ expected. The in-image verify gate has the binary and runs everything.
   black-box chiplet layer registry (`pad_drawing` / `pad_text` / `outline`),
   against the registry schema.
 
+- `test_carrier_bumps.py`: the interposer's side of the OpenROAD 3Dblox export
+  (`openroad/chiplet2dbx.py --pillars`): its bump map, the system top, the check
+  script and the refusals. In the pinned OpenROAD image, a correct pair of dies
+  is clean and a swapped pair, a moved die and two exchanged nets are reported.
+
 - `test_pads_vs_pillars.py`: the manifest-level pad-to-pillar alignment check
   (`checks/pads_vs_pillars.py`). Synthesizes `.chiplet` assemblies, pillar
   manifests, pin lists, and a die GDS on the `chiplet_pads.json` layers; pins
@@ -100,6 +111,24 @@ expected. The in-image verify gate has the binary and runs everything.
   reference, the matching semantics and findings, exit codes, `--strict`, the
   JSON report, and `--gds-pads` extraction. `importorskip`s PyYAML,
   `jsonschema`, and `klayout.db` where needed.
+
+- `test_dies_vs_placement.py`: the check of the drawn dies against the
+  `.chiplet` (`checks/dies_vs_placement.py`). Draws small assemblies with
+  `klayout.db`, with an interposer corner away from (0, 0) and dies over its
+  edge, and works out the die places point by point. Covers moved, turned,
+  unmirrored, scaled, missing, doubled, unrecorded and wrong dies, dies that
+  share a cell name, abstracts, missing layout files, and the exit codes.
+  `importorskip`s PyYAML and `klayout.db`.
+
+- `test_drawn_pillars_vs_pads.py`: the check of the drawn pillars and solder
+  bumps against the die pads and the pillar record
+  (`checks/drawn_pillars_vs_pads.py`). Draws an assembly with a turned flip-chip
+  die on pillars and a face-up die on solder bumps, whose pad places are written
+  down as numbers. Covers moved, missing, extra and incomplete pillars, each
+  layer's size, anchors with other layers than the usual three, the limit from
+  the grid, moves of the export, wrong records, a
+  missing interposer layout and the input errors. `importorskip`s PyYAML and
+  `klayout.db`.
 
 ## Migration equivalence gate
 

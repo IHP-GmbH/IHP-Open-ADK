@@ -19,7 +19,7 @@ import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Union
+from typing import Dict, List, Optional, Set, Tuple, Union
 
 import klayout.db
 
@@ -96,9 +96,15 @@ def get_rules_with_violations(results_database: Union[str, Path]) -> Set[str]:
     return violating_rules
 
 
-# The description the deck gives a rule it did not check (8_1_assembly.drc):
+# The description the deck gives a rule it did not check (8_1_assembly.drc and
+# adk_assembly.drc):
 # "<rule> : not applicable: <reason>", over a category with no item.
 NOT_APPLICABLE = " : not applicable: "
+# Rules the deck does not have, so its report has no category for them.
+NO_RULE_YET = {
+    "ASM.h": "this check does not read the interposer's outline, so a chiplet "
+             "over its edge is not found",
+}
 
 
 def get_rules_not_checked(results_database: Union[str, Path]) -> Dict[str, str]:
@@ -240,15 +246,50 @@ def resolve_interconnect_adapter(adapter_id: str) -> str:
     return str(res.value)
 
 
-def list_adapters() -> None:
-    """Print every registered adapter id, its deck and the registry that
-    supplied it (the ``--list-adapters`` diagnostic)."""
+def _registered_adapter_files() -> Tuple[
+        Set[str], Dict[str, adk_registry.AdapterFileError]]:
+    """The files the deck may run, one per registered adapter id, and by path
+    the entries whose own file cannot be resolved.
+
+    Only that fault is caught: a registry that is broken as a whole must stop
+    the run.
+    """
+    allowed, left_out = set(), {}
     for adapter_id in adk_registry.available("adapter"):
         try:
-            res = adk_registry.resolve_adapter(adapter_id)
-            print(f"{adapter_id}\t{res.value}\t(registry: {res.source})")
-        except adk_registry.RegistryError as exc:
-            print(f"{adapter_id}\t<unresolved: {exc}>")
+            allowed.add(str(adk_registry.resolve_adapter(adapter_id).value))
+        except adk_registry.AdapterFileError as exc:
+            left_out[str(exc.path)] = exc
+    return allowed, left_out
+
+
+def _name_left_out(entry: adk_registry.AdapterFileError) -> None:
+    fault = (f"{entry.path} cannot be read, {entry.read_error}"
+             if entry.read_error else f"there is no file at {entry.path}")
+    logging.warning(
+        "Registered adapter %r is left out: %s (registry: %s). "
+        "This run does not use it.", entry.adapter_id, fault, entry.source)
+
+
+def list_adapters() -> int:
+    """Print every registered adapter id, its deck and the registry that
+    supplied it (the ``--list-adapters`` diagnostic); return the exit code.
+
+    An entry whose file cannot be resolved is marked in its row. A registry
+    that is broken as a whole gives no list."""
+    try:
+        for adapter_id in adk_registry.available("adapter"):
+            try:
+                res = adk_registry.resolve_adapter(adapter_id)
+                deck, source = str(res.value), res.source
+            except adk_registry.AdapterFileError as exc:
+                mark = "CANNOT BE READ" if exc.read_error else "FILE MISSING"
+                deck, source = f"{mark}: {exc.path}", exc.source
+            print(f"{adapter_id}\t{deck}\t(registry: {source})")
+    except adk_registry.RegistryError as exc:
+        print(f"Cannot list the adapters. {exc}", file=sys.stderr)
+        return adk_registry.exit_code_for(exc)
+    return EXIT_CLEAN
 
 
 def _validate_boundary_structure(manifest: dict, manifest_path: Path) -> None:
@@ -422,20 +463,21 @@ def run_assembly_drc(layout_path: str, adapter_path: str, topcell: str,
     ``adapter_path`` (and ``interconnect_adapter_path``) name Ruby the deck
     ``eval``s, so this function will only run a deck the registry produced. The
     CLI passes values straight from :func:`resolve_adapter`, but this function is
-    importable and an in-process caller (Studio, Mosaic) forwards
-    document-derived values; PLUG-6 showed an upstream guard can be bypassed, so
-    the last enforcement point re-checks here rather than trusting the caller.
+    importable, and a caller in the same process may forward document-derived
+    values. A guard further up can be bypassed, so the last enforcement point
+    re-checks here rather than trusting the caller.
     Pass ``unvetted_ok=True`` only from a context that has established the path
     by other means.
 
     Returns the path to the generated .lyrdb report.
     """
     if not unvetted_ok:
-        vetted = {str(adk_registry.resolve_adapter(i).value)
-                  for i in adk_registry.available("adapter")}
+        vetted, left_out = _registered_adapter_files()
         for axis, candidate in (("interposer", adapter_path),
                                 ("interconnect", interconnect_adapter_path)):
             if candidate is not None and str(candidate) not in vetted:
+                if str(candidate) in left_out:
+                    raise left_out[str(candidate)]
                 raise adk_registry.IdLookupError(
                     f"{axis} adapter path {str(candidate)!r} is not a "
                     f"registry-resolved adapter; run_assembly_drc runs only "
@@ -443,6 +485,8 @@ def run_assembly_drc(layout_path: str, adapter_path: str, topcell: str,
                     f"(adk_registry.resolve_adapter) or, in a trusted context, "
                     f"pass unvetted_ok=True."
                 )
+        for entry in left_out.values():
+            _name_left_out(entry)
 
     drc_script = str(_ADK_ROOT / "klayout" / "drc" / "adk_assembly.drc")
     layout_stem = Path(layout_path).stem
@@ -509,7 +553,8 @@ def check_drc_results(report_path: Path) -> Set[str]:
         logging.info("=" * 70)
 
     # A rule the deck did not apply is neither passed nor failed: list it apart.
-    for rule, reason in sorted(get_rules_not_checked(report_path).items()):
+    not_checked = {**NO_RULE_YET, **get_rules_not_checked(report_path)}
+    for rule, reason in sorted(not_checked.items()):
         logging.info("ADK DRC not checked: %s (%s)", rule, reason)
 
     logging.info(f"Report: {report_path}")
@@ -548,8 +593,8 @@ Examples:
         help="Optional interconnect adapter: a registry id (see "
              "docs/adapter_contract.md); resolved through the ADK registry "
              "only. A path is refused. Adds the bump-to-bump pitch/spacing "
-             "axis (IXN rules). Omit for interposer-only checking (identical "
-             "to before this axis existed).",
+             "axis (IXN rules). Without it, and without a per-method file, "
+             "bump spacing and pitch are not checked, and the report says so.",
     )
     parser.add_argument(
         "--list-adapters", action="store_true",
@@ -576,12 +621,12 @@ Examples:
     )
     parser.add_argument(
         "--threads", type=int, default=4,
-        help="Threads per KLayout invocation (default: 4).",
+        help="Accepted for older calls. It has no effect: the check always runs flat.",
     )
     parser.add_argument(
         "--run_mode", type=str, choices=["tiling", "deep", "flat"],
         default="tiling",
-        help="KLayout execution mode (default: tiling).",
+        help="Accepted for older calls. It has no effect: the check always runs flat.",
     )
     parser.add_argument(
         "--report", type=str, default=None,
@@ -607,8 +652,7 @@ def main():
     # --list-adapters is a diagnostic that needs no input layout, so it is
     # handled before argparse can demand the required --path.
     if "--list-adapters" in sys.argv[1:]:
-        list_adapters()
-        return 0
+        return list_adapters()
 
     args = parse_args()
 

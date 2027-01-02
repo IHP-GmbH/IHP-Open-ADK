@@ -8,36 +8,38 @@ interposer geometry: same layout, different verdict.
 
 ## Location & selection
 
-An adapter is a `.drc` file under `pdk_adapters/interconnect/`; its id is the
-file basename (e.g. `ihp_cupillar`). Select it at the runner with
-`--interconnect-adapter <id>` (a shortname resolved against
-`pdk_adapters/interconnect/<id>.drc`, or an absolute path), or through the
-orchestrator via the `.chiplet` YAML's `interconnect.adapter` field.
+An adapter is a `.drc` file. Those of this repository are in
+`pdk_adapters/interconnect/`; the id of each is its file basename (e.g.
+`ihp_cupillar`), registered in `adk_registry.builtin.json`.
+Select it at the runner with `--interconnect-adapter <id>`, or through the
+orchestrator via the `.chiplet` YAML's `interconnect.adapter` field. A path is
+refused. For an adapter of your own, see
+[An adapter outside this repository](../README.md#an-adapter-outside-this-repository).
 
-Omitting it is fully backward-compatible: no interconnect rules run and the
-assembly DRC behaves exactly as without this axis. The axis also activates on
-a per-method file alone (`--interconnect-methods`, below), even with no
-adapter.
+The axis also runs on a per-method file alone (`--interconnect-methods`,
+below). With neither, no interconnect rule runs, and the report lists `IXN.b`
+and `IXN.e` as not checked.
 
 ## Contract
 
 An interconnect adapter is a **parameter pack**. It MUST set these keys on the
-`interconnect_rules` dict (defaults loaded from `config/interconnect.json`
-before the adapter is eval'd):
+`interconnect_rules` dict, each to a number larger than 0. There are no
+defaults: the deck stops at a number that is left out, misspelled or cannot be
+used, and names it with the adapter's file.
 
 | Key            | Meaning                                                        |
 |----------------|----------------------------------------------------------------|
 | `IXN_spacing`  | Min edge-to-edge spacing between attachment points (um)        |
 | `IXN_pitch`    | Min centre-to-centre pitch (um)                                |
-| `IXN_pad_size` | Representative pad size (um); used for the pitch-to-space convert |
+| `IXN_pad_size` | Opening of one attachment point (um); the pitch must be larger |
 
 Each key is set as [the interposer README](../interposer/README.md#optional-rule-overrides)
 describes: one literal `interconnect_rules['NAME'] = NUMBER` per line, above
 any other code in the adapter. The ADK tools refuse any other line naming a
 rule table.
 
-The deck has no native pitch check, so it tests pitch as a spacing of
-`pitch - pad_size`.
+The deck measures the pitch between the centres of the drawn openings, whatever
+their size.
 
 An adapter MAY declare `interconnect_region` to narrow the checked region; if
 omitted, the deck uses `chiplet_attachment_input` (exposed by the interposer
@@ -71,4 +73,4 @@ boundary manifest. See
 - `ihp_sbump`: IHP/PacTech SAC305 solder bump.
 - `vendorx_microbump`: fictional non-IHP fine-pitch microbump demo.
 
-See `../../docs/adapter_contract.md` and `../../docs/architecture.md`.
+See `../../docs/adapter_contract.md`.

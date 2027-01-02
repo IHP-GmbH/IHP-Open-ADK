@@ -87,10 +87,13 @@ declared-skips = [
     {reason = "docker or the pinned", nodeid = "tests/test_chiplet2dbx.py::test_live_check_3dblox_wire_bond_demo", tiers = ["T2"]},
     {reason = "docker or the pinned", nodeid = "tests/test_chiplet2dbx.py::test_live_linter_sees_geometry", tiers = ["T2"]},
     {reason = "docker or the pinned", nodeid = "tests/test_chiplet2dbx.py::test_live_check_3dblox_with_bumps", tiers = ["T2"]},
+    {reason = "docker or the pinned", nodeid = "tests/test_chiplet2dbx.py::test_live_one_method_in_two_technologies", tiers = ["T2"]},
     {reason = "docker or the pinned", nodeid = "tests/test_chiplet2dbx.py::test_live_bump_alignment_sees_bumps", tiers = ["T2"]},
     {reason = "docker or the pinned", nodeid = "tests/test_chiplet2dbx.py::test_live_check_3dblox_demo_with_bumps", tiers = ["T2"]},
     {reason = "docker or the pinned", nodeid = "tests/test_chiplet2dbx.py::test_live_check_3dblox_with_views", tiers = ["T2"]},
     {reason = "docker or the pinned", nodeid = "tests/test_chiplet2dbx.py::test_live_views_def_is_read", tiers = ["T2"]},
     {reason = "docker or the pinned", nodeid = "tests/test_chiplet2dbx.py::test_live_views_bump_moves_a_fixed_pad", tiers = ["T2"]},
     {reason = "docker or the pinned", nodeid = "tests/test_chiplet2dbx.py::test_live_views_top_is_read", tiers = ["T2"]},
+    {reason = "docker or the pinned", nodeid = "tests/test_carrier_bumps.py::test_live_check_sees_a_die_in_the_wrong_place", tiers = ["T2"]},
+    {reason = "docker or the pinned", nodeid = "tests/test_carrier_bumps.py::test_live_check_sees_two_nets_exchanged", tiers = ["T2"]},
 ]

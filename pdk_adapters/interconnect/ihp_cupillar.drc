@@ -19,4 +19,4 @@
 
 interconnect_rules['IXN_spacing'] = 40.0   # Padc.b: edge-to-edge between pillar pads
 interconnect_rules['IXN_pitch']   = 75.0   # Padc.e: centre-to-centre pitch
-interconnect_rules['IXN_pad_size'] = 35.0  # Padc.a: passiv opening (pitch->space conversion)
+interconnect_rules['IXN_pad_size'] = 35.0  # Padc.a: passiv opening

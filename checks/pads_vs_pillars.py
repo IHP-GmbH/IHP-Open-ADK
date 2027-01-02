@@ -62,10 +62,20 @@ stays within shift + tolerance (beyond that it is MISALIGNED again). A bare
 and does not demote -- it is advisory only), ``PAD_WITHOUT_PILLAR``,
 ``PILLAR_WITHOUT_PAD``,
 ``AMBIGUOUS_MATCH`` (nearest-unique fallback cannot decide), and -- with
-``--strict`` -- ``NO_PAD_SOURCE`` for dies that declare a connection method
-but were given no pad source (a warning otherwise).
+``--strict`` -- ``NO_PAD_SOURCE`` for dies that have pillars or a connection
+method but were given no pad source (a warning otherwise).
 
-Exit codes: 0 clean, 1 findings, 2 usage/validation/tooling errors.
+A die that has pillars or a connection method needs a pad source. Without one it
+is not compared: a warning says so, and with ``--strict`` it is a ``NO_PAD_SOURCE``
+finding (exit 1). Pillars of a device that is no die of the ``.chiplet`` are not
+compared either, and a warning says so. The report lists both, in ``not_compared``
+and ``pillars_of_no_die``, and its ``passed`` is then false. When there is no
+finding, the last line names them in place of ``PASSED``. When there was something
+to compare and no pad list was given for any die, the check could not be run and
+ends with exit code 2, unless ``--strict`` already made findings of it.
+
+Exit codes: 0 no findings, 1 findings, 2 usage/validation/tooling errors or
+nothing compared.
 
 Importable entry points:
 
@@ -103,18 +113,10 @@ if str(OPENROAD_DIR) not in sys.path:
 import chiplet2dbx  # noqa: E402
 
 import chiplet_format_io as cfio  # noqa: E402
-
-#: Manifest identity: readers pin the schema string and an EXACT set of
-#: versions, mirroring the boundary-manifest policy (docs/pillar_manifest.md,
-#: version policy). 1.1.0 only ADDS the optional "methods" block (the
-#: per-method attachment rules the pillars were checked against), which this
-#: check does not read, so both versions are accepted rather than forcing a
-#: lockstep upgrade on every consumer of a sidecar it does not use.
-PILLAR_MANIFEST_SCHEMA = "adk-pillar-manifest"
-SUPPORTED_PILLAR_MANIFEST_VERSIONS = ("1.0.0", "1.1.0")
-
-#: Only micrometer manifests/assemblies are supported.
-SUPPORTED_UNITS = "um"
+import pillar_manifest  # noqa: E402
+from pillar_manifest import (  # noqa: E402,F401
+    PILLAR_MANIFEST_SCHEMA, SUPPORTED_PILLAR_MANIFEST_VERSIONS,
+    SUPPORTED_UNITS)
 
 #: Default pad-to-pillar distance tolerance in micrometers.
 DEFAULT_TOLERANCE_UM = 1.0
@@ -205,99 +207,11 @@ def expand_path_vars(path: str) -> str:
 
 
 def load_pillar_manifest(path) -> Dict[str, Any]:
-    """Load and loudly validate a pillar manifest (exact-version pin).
-
-    Mirrors the boundary-manifest validation in run_drc.py: a stale, foreign
-    or malformed sidecar must fail here with a readable message, never be
-    silently reinterpreted under new semantics.
-    """
-    path = Path(path)
-    if not path.is_file():
-        raise CheckError(
-            "pillar manifest not found: %s\n"
-            "The manifest (<assembly-gds-stem>.pillars.json) is written next "
-            "to the assembly GDS by hyp_to_gds when the Cu-pillar/bump path "
-            "runs. See docs/pillar_manifest.md." % path)
+    """Load and validate a pillar manifest (openroad/pillar_manifest.py)."""
     try:
-        manifest = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise CheckError(
-            "pillar manifest is not readable JSON: %s\n%s" % (path, exc)
-        ) from None
-    if not isinstance(manifest, dict):
-        raise CheckError(
-            "pillar manifest is not a JSON object: %s (got %s). See "
-            "docs/pillar_manifest.md."
-            % (path, type(manifest).__name__))
-    if manifest.get("schema") != PILLAR_MANIFEST_SCHEMA:
-        raise CheckError(
-            "not an ADK pillar manifest: %s (schema=%r; expected %r). See "
-            "docs/pillar_manifest.md."
-            % (path, manifest.get("schema"), PILLAR_MANIFEST_SCHEMA))
-    if manifest.get("version") not in SUPPORTED_PILLAR_MANIFEST_VERSIONS:
-        raise CheckError(
-            "unsupported pillar-manifest version in %s: found %r, this "
-            "checker expects one of %s. Regenerate the sidecar with a current "
-            "hyp_to_gds, or update the ADK. Version policy: "
-            "docs/pillar_manifest.md."
-            % (path, manifest.get("version"),
-               ", ".join(repr(v) for v in SUPPORTED_PILLAR_MANIFEST_VERSIONS)))
-    if manifest.get("units") != SUPPORTED_UNITS:
-        raise CheckError(
-            "pillar manifest %s: units is %r; only %r is supported "
-            "(x_um/y_um are a coordinate contract)."
-            % (path, manifest.get("units"), SUPPORTED_UNITS))
-    pillars = manifest.get("pillars")
-    if not isinstance(pillars, list):
-        raise CheckError(
-            "pillar manifest %s: 'pillars' must be a list (got %s). See "
-            "docs/pillar_manifest.md."
-            % (path, type(pillars).__name__))
-    for i, entry in enumerate(pillars):
-        if not isinstance(entry, dict):
-            raise CheckError(
-                "pillar manifest %s: pillars[%d] is not an object" % (path, i))
-        for key, types in (("device_ref", str), ("pin_name", str),
-                           ("method", str)):
-            if not isinstance(entry.get(key), types):
-                raise CheckError(
-                    "pillar manifest %s: pillars[%d].%s must be a string"
-                    % (path, i, key))
-        if not entry["device_ref"]:
-            raise CheckError(
-                "pillar manifest %s: pillars[%d].device_ref is empty"
-                % (path, i))
-        for key in ("x_um", "y_um", "diameter_um"):
-            value = entry.get(key)
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise CheckError(
-                    "pillar manifest %s: pillars[%d].%s must be a number"
-                    % (path, i, key))
-            if not math.isfinite(float(value)):
-                # NaN/Inf would make every distance comparison fail-open
-                # ('dist > tol' is False for NaN); reject at read time.
-                raise CheckError(
-                    "pillar manifest %s: pillars[%d].%s must be finite "
-                    "(got %r)" % (path, i, key, value))
-        if float(entry["diameter_um"]) <= 0:
-            raise CheckError(
-                "pillar manifest %s: pillars[%d].diameter_um must be > 0"
-                % (path, i))
-        moved = entry.get("moved_by_auto_resolve")
-        if moved is not None and not isinstance(moved, bool):
-            raise CheckError(
-                "pillar manifest %s: pillars[%d].moved_by_auto_resolve must "
-                "be a boolean when present (omit it when unknown)" % (path, i))
-        shift = entry.get("auto_resolve_shift_um")
-        if shift is not None:
-            if (isinstance(shift, bool)
-                    or not isinstance(shift, (int, float))
-                    or not math.isfinite(float(shift)) or float(shift) < 0):
-                raise CheckError(
-                    "pillar manifest %s: pillars[%d].auto_resolve_shift_um "
-                    "must be a finite non-negative number when present"
-                    % (path, i))
-    return manifest
+        return pillar_manifest.load_pillar_manifest(path)
+    except pillar_manifest.PillarManifestError as exc:
+        raise CheckError(str(exc)) from None
 
 
 def load_pads_config(path=None) -> Dict[str, Tuple[int, int]]:
@@ -670,6 +584,47 @@ def match_device(ref: str, pads: List[Dict[str, Any]],
     return findings, matched
 
 
+def dies_not_compared(dies: Dict[str, Dict[str, Any]],
+                      pillars_by_ref: Dict[str, List[Dict[str, Any]]],
+                      die_pads: Dict[str, List[Dict[str, Any]]]) -> List[str]:
+    """Dies that have pillars or a connection method, but no pad source."""
+    return [ref for ref in sorted(dies)
+            if ref not in die_pads
+            and (dies[ref].get("connection") or pillars_by_ref.get(ref))]
+
+
+def _join_names(names: List[str]) -> str:
+    """``U1``, ``U1 and U2``, ``U1, U2 and U3``."""
+    head = ", ".join(names[:-1])
+    return "%s and %s" % (head, names[-1]) if head else names[-1]
+
+
+def _refuse_nothing_compared(dies: Dict[str, Dict[str, Any]],
+                             pillars_by_ref: Dict[str, List[Dict[str, Any]]],
+                             not_compared: List[str],
+                             strays: List[str]) -> None:
+    """Raise when there were dies or pillars to compare; ``strays`` are the
+    device refs of pillars that belong to no die. When all of them are, the
+    manifest is of another assembly, and a pad list would not help."""
+    if not_compared and not (strays and len(strays) == len(pillars_by_ref)):
+        one = len(not_compared) == 1
+        raise CheckError(
+            "nothing was compared: %s %s pillars or a connection method, "
+            "but no pad list was given for %s. Give %s with --pins "
+            "REF=PINS_JSON, or with --gds-pads REF to read the pads from "
+            "the die's layout."
+            % (_join_names(not_compared), "has" if one else "have",
+               "it" if one else "them", "it" if one else "each one"))
+    if strays:
+        raise CheckError(
+            "nothing was compared: the pillar manifest names %s, which "
+            "%s of the .chiplet (its dies: %s). Check that both files "
+            "come from the same export."
+            % (_join_names(strays),
+               "is no die" if len(strays) == 1 else "are no dies",
+               ", ".join(sorted(dies)) or "none"))
+
+
 def run_check(assembly: Dict[str, Any], manifest: Dict[str, Any],
               die_pads: Dict[str, List[Dict[str, Any]]], *,
               tolerance_um: float = DEFAULT_TOLERANCE_UM,
@@ -678,7 +633,9 @@ def run_check(assembly: Dict[str, Any], manifest: Dict[str, Any],
 
     ``die_pads`` maps die refs to DIE-LOCAL pad lists
     (``[{"name", "x_um", "y_um"}, ...]``); the placement transform is
-    applied here. Unknown refs are a hard error.
+    applied here. Unknown refs are a hard error, and so is a check that had
+    dies or pillars to compare and compared none, unless ``strict`` reports
+    those dies as findings.
     """
     if not math.isfinite(tolerance_um) or tolerance_um < 0:
         # Validate before the per-die loop so a NaN/negative tolerance is
@@ -714,27 +671,33 @@ def run_check(assembly: Dict[str, Any], manifest: Dict[str, Any],
     warnings: List[str] = []
     devices: Dict[str, Dict[str, Any]] = {}
 
-    for ref in sorted(set(pillars_by_ref) - set(dies)):
+    strays = sorted(set(pillars_by_ref) - set(dies))
+    for ref in strays:
         warnings.append(
             "pillar manifest references device_ref %r which is not a die in "
             "the .chiplet (stale manifest?)" % ref)
 
-    for ref in sorted(dies):
+    not_compared = dies_not_compared(dies, pillars_by_ref, die_pads)
+    for ref in not_compared:
+        message = (
+            "die %r has a connection method (%r, %d pillar(s) in "
+            "the manifest) but no pad source was supplied; its "
+            "alignment is UNCHECKED. Pass --pins %s=... or "
+            "--gds-pads %s."
+            % (ref, dies[ref].get("connection"),
+               len(pillars_by_ref.get(ref, [])), ref, ref))
+        if strict:
+            findings.append(_finding("NO_PAD_SOURCE", ref, message))
+        else:
+            warnings.append(message)
+
+    # With --strict each die left out is already a finding.
+    if not die_pads and not (strict and not_compared):
+        _refuse_nothing_compared(dies, pillars_by_ref, not_compared, strays)
+
+    for ref in sorted(die_pads):
         comp = dies[ref]
         pillars = pillars_by_ref.get(ref, [])
-        if ref not in die_pads:
-            if comp.get("connection") or pillars:
-                message = (
-                    "die %r has a connection method (%r, %d pillar(s) in "
-                    "the manifest) but no pad source was supplied; its "
-                    "alignment is UNCHECKED. Pass --pins %s=... or "
-                    "--gds-pads %s."
-                    % (ref, comp.get("connection"), len(pillars), ref, ref))
-                if strict:
-                    findings.append(_finding("NO_PAD_SOURCE", ref, message))
-                else:
-                    warnings.append(message)
-            continue
         _check_die_anchor(comp)
         pads_global = transform_pads(comp, die_pads[ref])
         device_findings, matched = match_device(
@@ -753,15 +716,41 @@ def run_check(assembly: Dict[str, Any], manifest: Dict[str, Any],
         "tolerance_um": tolerance_um,
         "strict": strict,
         "devices": devices,
+        "not_compared": not_compared,
+        "pillars_of_no_die": strays,
         "findings": findings,
         "warnings": warnings,
         "summary": {
             "devices_checked": len(devices),
             "findings": len(findings),
             "warnings": len(warnings),
-            "passed": not findings,
+            "passed": not (findings or not_compared or strays),
         },
     }
+
+
+def summary_line(report: Dict[str, Any]) -> str:
+    """The last line of the output: PASSED only without findings and when no
+    die and no pillar was left out."""
+    summary = report["summary"]
+    counts = "pads_vs_pillars: %d finding(s), %d warning(s)" % (
+        summary["findings"], summary["warnings"])
+    left_out = []
+    if report["not_compared"]:
+        left_out.append("%s, no pad list was given"
+                        % _join_names(report["not_compared"]))
+    if report["pillars_of_no_die"]:
+        strays = report["pillars_of_no_die"]
+        left_out.append("the pillars of %s, which %s of the .chiplet"
+                        % (_join_names(strays),
+                           "is no die" if len(strays) == 1 else "are no dies"))
+    if left_out and not report["findings"]:
+        return "%s: compared %s, no finding. Not compared: %s." % (
+            counts, _join_names(sorted(report["devices"])),
+            "; ".join(left_out))
+    return "%s across %d checked device(s): %s" % (
+        counts, summary["devices_checked"],
+        "FAILED" if report["findings"] else "PASSED")
 
 
 def parse_args(argv=None):
@@ -876,19 +865,14 @@ def main(argv=None) -> int:
         for finding in report["findings"]:
             print("%s [%s]: %s"
                   % (finding["type"], finding["device_ref"], finding["message"]))
-        summary = report["summary"]
-        print("pads_vs_pillars: %d finding(s), %d warning(s) across %d checked "
-              "device(s): %s"
-              % (summary["findings"], summary["warnings"],
-                 summary["devices_checked"],
-                 "PASSED" if summary["passed"] else "FAILED"))
+        print(summary_line(report))
 
         if args.json:
             Path(args.json).write_text(
                 json.dumps(report, indent=2) + "\n", encoding="utf-8")
             print("Report: %s" % args.json)
 
-        return 0 if summary["passed"] else 1
+        return 1 if report["findings"] else 0
     except (cfio.ChipletFormatError, chiplet2dbx.ExportError, CheckError,
             OSError) as exc:
         print("pads_vs_pillars: error: %s" % exc, file=sys.stderr)

@@ -12,12 +12,13 @@ manifest migration; see `config/layers.json` (marked LEGACY).
 ## DRC deck
 
 - `drc/adk_assembly.drc`: top-level wrapper. Interposer-agnostic. It loads the
-  shared registries (`config/layers.json`, `config/rule_params.json`, and the
-  optional `config/interconnect.json`), reads the boundary manifest passed as
-  `-rd manifest=<path>` (required unless `legacy_exchange0` is set), and selects
+  shared registries (`config/layers.json` and `config/rule_params.json`), reads
+  the boundary manifest passed as `-rd manifest=<path>` (required unless `legacy_exchange0` is set), and selects
   a required interposer adapter (`-rd adapter=<path>`) plus an optional
   interconnect adapter and per-method interconnect file. It validates that the
-  adapter declares every required abstract input, then concatenates the rule
+  adapter declares every required abstract input and that no number of the
+  adapters or the per-method file is left out, misspelled, zero where it may not
+  be, negative or not a number, then concatenates the rule
   decks and runs them in a single `eval` so all locals are shared. See
   `docs/adapter_contract.md`.
 - `drc/rule_decks/layers_def.drc`: builds the single abstract layer
@@ -31,27 +32,34 @@ manifest migration; see `config/layers.json` (marked LEGACY).
 - `drc/rule_decks/8_1_assembly.drc`: the ASM placement rules (`ASM.a`,
   `ASM.b`, `ASM.e`, `ASM.f`, `ASM.g`), expressed over the abstract inputs
   `chiplet_boundary`, `chiplet_attachment_input` and the wire-bond pads.
+  Two dies that touch, along an edge or at a corner, are an `ASM.b` finding.
+  In a legacy GDS each drawn outline counts as one die.
   Without wire-bond pads, `ASM.g` is written as not applicable (a category
   with no item whose description says so) and `run_drc.py` lists it as not
   checked.
 - `drc/rule_decks/8_2_interconnect.drc`: the optional interconnect axis,
   appended to the eval chain only when an interconnect adapter and/or a
   per-method file is loaded. Assembly-global mode (adapter only) emits `IXN.b`
-  and `IXN.e` over the whole attachment region; per-method mode (an
+  and `IXN.e` over the whole attachment region (`IXN.b` also reports openings
+  that touch or overlap, and with them any opening longer than it is wide, with
+  an inward corner, or twice as wide as the method's; `IXN.e` measures from
+  the centre of one opening to the centre of the next); per-method mode (an
   `ixn_methods` file) scopes each method to the pads under its dies' boundaries,
   emitting `IXN.b.<method>` / `IXN.e.<method>`, a cross-method spacing check
   `IXN.x.<m1>.<m2>`, and, for pads outside every method region,
   `IXN.b.unclaimed` / `IXN.e.unclaimed` plus a named-vs-unclaimed spacing check
   `IXN.x.<method>.unclaimed` (both need the adapter's numbers). Without an
   adapter those unclaimed pads are reported as `IXN.unassociated`, since no
-  rule can be verified for them.
+  rule can be verified for them. With neither an adapter nor a per-method file,
+  `IXN.b` and `IXN.e` are written as not applicable, like `ASM.g` above.
 
 ## Runner
 
 `drc/run_drc.py` drives the deck through `klayout -b`, resolving adapters,
 auto-discovering the boundary manifest, and reporting pass/fail. Required inputs
 are validated fail-loud before the deck runs, so an assembly with no boundary
-source never passes vacuously.
+source never passes vacuously. After the result it lists the rules that were not
+checked, among them `ASM.h`: no rule yet finds a die over the interposer's edge.
 
     python klayout/drc/run_drc.py --path design.gds --interposer-adapter intm4tm2
 
@@ -68,10 +76,14 @@ which of the three outcomes happened.
 Flags:
 
 - `--path` (required): input GDS/OAS file.
-- `--interposer-adapter` (required): shortname resolved against
-  `pdk_adapters/interposer/<name>.drc`, or an absolute path to a `.drc`.
-- `--interconnect-adapter`: optional shortname (`pdk_adapters/interconnect/<name>.drc`)
-  or absolute path; adds the bump-to-bump pitch/spacing axis (IXN rules).
+- `--interposer-adapter` (required): the id of a registered interposer adapter,
+  such as `intm4tm2`. A path is refused. For an adapter of your own, see
+  [An adapter outside this repository](../pdk_adapters/README.md#an-adapter-outside-this-repository).
+- `--interconnect-adapter`: optional id of a registered interconnect adapter,
+  such as `ihp_cupillar`; adds the bump-to-bump pitch/spacing axis (IXN rules).
+  A path is refused here too.
+- `--list-adapters`: print the registered ids, the adapter file of each and the
+  registry file that names it, then exit. Needs no other flag.
 - `--interconnect-methods`: optional `<gds-stem>.ixn_methods.json`; scopes the
   IXN checks per method. Requires the boundary manifest.
 - `--manifest`: boundary manifest sidecar; auto-discovered as
@@ -83,8 +95,8 @@ Flags:
 - `--topcell`: top cell name (auto-detected if omitted).
 - `--run_dir`: output directory (default: timestamped subdir in cwd).
 - `--report`: explicit report path (overrides default naming).
-- `--threads`: threads per KLayout invocation (default: 4).
-- `--run_mode`: `tiling` (default), `deep`, or `flat`.
+- `--threads` and `--run_mode`: accepted for older calls. They have no effect: the
+  check always runs flat.
 
 ## Macros (boundary viewer)
 

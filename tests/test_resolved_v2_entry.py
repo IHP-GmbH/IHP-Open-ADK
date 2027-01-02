@@ -23,6 +23,7 @@ import json
 import math
 import os
 import shutil
+import subprocess
 import sys
 from decimal import Decimal
 from pathlib import Path
@@ -34,11 +35,14 @@ yaml = pytest.importorskip("yaml", reason="the entry needs PyYAML")
 
 ADK_ROOT = Path(__file__).resolve().parents[1]
 BRIDGE_DIR = ADK_ROOT / "bridges" / "assembly_lvs"
-if str(BRIDGE_DIR) not in sys.path:
-    sys.path.insert(0, str(BRIDGE_DIR))
+for folder in (BRIDGE_DIR, ADK_ROOT / "klayout" / "drc"):
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
 
 import resolved_v2_entry as entry  # noqa: E402
+from conftest import write_bump_adapter, write_registry  # noqa: E402
 import derive_attachment_sidecar as derive  # noqa: E402
+from run_drc import get_rules_with_violations  # noqa: E402
 
 try:
     import jsonschema
@@ -328,12 +332,10 @@ def build_world(root, world=None, *, mutate_doc=None, mutate_carrier=None, mutat
     manifest_path.write_text(json.dumps(methods_manifest(mutate_manifest), indent=1))
     deck_path = adapters / "syn_interposer.drc"
     deck_path.write_text(deck)
-    (adapters / "syn_ixn.drc").write_text("interconnect_rules['IXN_pitch'] = 75.0\n")
-    (registry / "registry.json").write_text(json.dumps({
-        "schema": "adk-registry", "version": "1.0",
-        "adapters": {"syn_interposer": str(deck_path), "syn_ixn": str(adapters / "syn_ixn.drc")},
-        "roots": {"INTERCONNECT_PDK": str(root / "ixn_pdk")},
-    }))
+    write_registry(registry / "registry.json",
+                   {"syn_interposer": deck_path,
+                    "syn_ixn": write_bump_adapter(adapters / "syn_ixn.drc")},
+                   roots={"INTERCONNECT_PDK": str(root / "ixn_pdk")})
     sidecar = {
         "schema": "adk-resolved-attachment", "version": "1.0.0",
         "document": "resolved.json", "dies_root": "../dies",
@@ -506,6 +508,55 @@ def test_positive_case_end_to_end(tmp_path, registry_env):
                                               "declared_dbu": [300 * U, 200 * U],
                                               "difference_dbu": [0, 0]}
     assert m["next_commands"][0].startswith("klayout/drc/run_drc.py --path syn_assembled.gds")
+
+
+WIRE_BOND = (998, 0)
+WIRE_BOND_DECK = DECK + "\nwire_bond_pad_input = lambda { |src| src.polygons(%d, %d) }\n" % WIRE_BOND
+
+
+@pytest.mark.klayout_cli
+@pytest.mark.skipif(shutil.which("klayout") is None,
+                    reason="klayout CLI not on PATH (runner shells `klayout -b`)")
+@pytest.mark.parametrize("names", [("die_u1", "die_u2"), ("DIE", "DIE"), ("die_u1", "CARRIER"),
+                                   ("die_u1", "syn")],
+                         ids=["own names", "two dies", "die and carrier", "die and assembly"])
+def test_wire_bond_pads_are_read_apart_from_dies_of_any_cell_name(tmp_path, registry_env, names):
+    """A die cell whose name is taken gets another one in the assembled GDS. The
+    record has to name that one: ASM.g then leaves out the pad the die draws and
+    finds the carrier's, which is too near."""
+    world = base_world()
+    for did, name in zip(("U1", "U2"), names):
+        world["dies"][did]["top_cell"] = name
+    cx, cy = world["corner"]
+
+    def carrier_pad(ly, top, L):
+        x, y = cx + 620, cy + 450
+        top.shapes(L(*WIRE_BOND)).insert(db.Box(x * U, y * U, (x + 20) * U, (y + 20) * U))
+
+    def die_pad(ly, top, _):
+        top.shapes(ly.layer(db.LayerInfo(*WIRE_BOND))).insert(
+            db.Box(90 * U, 90 * U, 110 * U, 110 * U))
+
+    paths = build_world(tmp_path, world, mutate_carrier=carrier_pad,
+                        mutate_die=("U2", die_pad), deck=WIRE_BOND_DECK)
+    result = run(paths, registry_env)
+    records = json.loads(result.outputs["boundaries"].read_text())["boundaries"]
+    drawn = db.Layout()
+    drawn.read(str(result.outputs["gds"]))
+    for record in records:
+        width, height = world["dies"][record["instance"]]["outline"]
+        outline = drawn.cell(record["cell"]).bbox(drawn.find_layer(206, 0))
+        assert (outline.width(), outline.height()) == (width * U, height * U), record["cell"]
+    report = tmp_path / "report.lyrdb"
+    proc = subprocess.run(
+        [sys.executable, str(ADK_ROOT / "klayout" / "drc" / "run_drc.py"),
+         "--path", str(result.outputs["gds"]), "--interposer-adapter", "syn_interposer",
+         "--run_dir", str(tmp_path / "drc"), "--report", str(report)],
+        capture_output=True, text=True)
+    said = proc.stdout + proc.stderr
+    assert "ASM.g 1 pads checked" in said and "2 die cells excluded" in said, said
+    assert proc.returncode == 1, said
+    assert get_rules_with_violations(report) == {"ASM.g"}
 
 
 @pytest.mark.parametrize("rotation", [0, 90, 180, 270])
@@ -1329,8 +1380,9 @@ def test_expect_chiplet_non_number_is_refused(tmp_path, registry_env, capsys, na
     assert not paths["out"].exists()
 
 
-def test_chiplet_consumers_read_the_emitted_file(tmp_path, registry_env):
-    """pads_vs_pillars and chiplet2dbx accept the emitted .chiplet and pillar manifest."""
+def test_chiplet_consumers_read_the_emitted_file(tmp_path, registry_env, monkeypatch):
+    """chiplet2dbx accepts the emitted .chiplet, and the pads_vs_pillars command the entry
+    prints compares every die."""
     paths = build_world(tmp_path)
     result = run(paths, registry_env)
     sys.path.insert(0, str(ADK_ROOT / "checks"))
@@ -1347,9 +1399,10 @@ def test_chiplet_consumers_read_the_emitted_file(tmp_path, registry_env):
              for c in assembly["components"] if c["type"] == "die"}
     chiplet2dbx.export_3dblox(assembly, outdir, die_boxes=boxes)
     assert any(outdir.iterdir())
-    rc = pvp.main(["--chiplet", str(result.outputs["chiplet"]), "--pillars", str(result.outputs["pillars"]),
-                   "--gds-pads", "U1", "--gds-pads", "U2", "--strict"])
-    assert rc == 0
+    monkeypatch.chdir(paths["out"])
+    script, *args = result.manifest["next_commands"][1].split()
+    assert script == "checks/pads_vs_pillars.py"
+    assert pvp.main(args + ["--strict"]) == 0
 
 
 # --------------------------------------------------------------------------- #

@@ -1676,6 +1676,7 @@ class DieView:
     labels: List[Tuple[str, Tuple[int, int]]]
     proxies: List[Any]
     method: Method
+    placed_cell: Any    # the die's cell in the assembled layout
     rows: List[Dict[str, Any]] = field(default_factory=list)
 
 
@@ -2060,18 +2061,20 @@ def run_entry(sidecar_path: Path, out_dir: Path) -> EntryResult:
                          interposer.placement.position, interposer.placement.anchor, corner)
         frames.append(frame)
         outline = list(region_of(adk, outline_pair).each())
+        key = (adk.sha256, spec.top_cell)
+        if key not in die_cells:
+            # KLayout gives the cell another name when this one is taken, by the
+            # assembly, the carrier or another die, so records name cell.name.
+            cell = out_layout.create_cell(spec.top_cell)
+            cell.copy_tree(adk.cell)
+            die_cells[key] = cell
         views.append(DieView(
             die=die, frame=frame, adk=adk, proxy=proxy,
             pads=list(region_of(adk, pad_pair).each()), outline=outline,
             labels=texts_of(adk, text_pair),
             proxies=list(region_of(proxy, contact_source).each()),
-            method=methods[spec.method],
+            method=methods[spec.method], placed_cell=die_cells[key],
         ))
-        key = (adk.sha256, spec.top_cell)
-        if key not in die_cells:
-            cell = out_layout.create_cell(spec.top_cell)
-            cell.copy_tree(adk.cell)
-            die_cells[key] = cell
         trans = db.Trans(frame.theta_d // 90, frame.mirror_d, db.Vector(*frame.g((0, 0))))
         top.insert(db.CellInstArray(die_cells[key].cell_index(), trans))
 
@@ -2117,7 +2120,8 @@ def run_entry(sidecar_path: Path, out_dir: Path) -> EntryResult:
         }
         g0 = frame.g((0, 0))
         boundaries.append({
-            "instance": view.die.id, "source_die": spec.top_cell, "cell": spec.top_cell,
+            "instance": view.die.id, "source_die": spec.top_cell,
+            "cell": view.placed_cell.name,
             "class": "chiplet",
             "transform": {"origin_um": [_json_number(_um(g0[0], grid)), _json_number(_um(g0[1], grid))],
                           "rotation_deg": frame.legacy_rotation, "mirror_x": frame.mirror_d,
@@ -2132,7 +2136,7 @@ def run_entry(sidecar_path: Path, out_dir: Path) -> EntryResult:
     try:
         return _write_outputs(out_dir, sidecar, doc, methods, views, bodies, frames, boundaries,
                               outline_records, preservation, binds, out_layout, top, carrier_src,
-                              interposer_res, ixn_res, ixn_root, pad_pair, die_cells,
+                              interposer_res, ixn_res, ixn_root, pad_pair,
                               contacts_record, outline_pair)
     except BaseException:
         shutil.rmtree(out_dir, ignore_errors=True)
@@ -2153,7 +2157,7 @@ def _output_name(out_dir: Path, name: str) -> Path:
 
 def _write_outputs(out_dir, sidecar, doc, methods, views, bodies, frames, boundaries,
                    outline_records, preservation, binds, out_layout, top, carrier_src,
-                   interposer_res, ixn_res, ixn_root, pad_pair, die_cells, contacts_record,
+                   interposer_res, ixn_res, ixn_root, pad_pair, contacts_record,
                    outline_pair) -> EntryResult:
     grid = doc.technology.grid_um
     stem = f"{doc.assembly_id}_assembled"
@@ -2167,7 +2171,7 @@ def _write_outputs(out_dir, sidecar, doc, methods, views, bodies, frames, bounda
     tops = [c.name for c in reread.top_cells()]
     if tops != [doc.assembly_id]:
         _fail("out.gds", f"re-read top cells {tops}, expected [{doc.assembly_id!r}]")
-    die_names = {cell.name for cell in die_cells.values()}
+    die_names = {view.placed_cell.name for view in views}
     pad_index = reread.find_layer(pad_pair[0], pad_pair[1])
     observed: List[Tuple[int, int]] = []
     if pad_index is not None:
@@ -2396,7 +2400,8 @@ def _write_outputs(out_dir, sidecar, doc, methods, views, bodies, frames, bounda
             f"klayout/drc/run_drc.py --path {gds_path.name} --interposer-adapter "
             f"{interposer_res.id} --interconnect-adapter {ixn_res.id} --interconnect-methods "
             f"{ixn_path.name}",
-            f"checks/pads_vs_pillars.py --chiplet {chiplet_path.name} --pillars {pillars_path.name}",
+            f"checks/pads_vs_pillars.py --chiplet {chiplet_path.name} --pillars {pillars_path.name}"
+            + "".join(f" --gds-pads {view.die.id}" for view in views),
         ],
     }
     # Closure: every consumed input (document, layouts, die layouts, adapter deck, methods

@@ -59,8 +59,9 @@ end
 
 ## Optional rule overrides
 
-An adapter MAY override entries of the shared `drc_rules` dict, loaded from
-`config/rule_params.json` before the adapter is eval'd:
+An adapter MAY set entries of the shared `drc_rules` dict. One it leaves out
+keeps the ADK's number from `config/rule_params.json`. At the end of its output
+the DRC names each rule that ran with such a number:
 
 ```ruby
 # This interposer's own chiplet spacing rule (the default ASM_b is 200.0)
@@ -86,8 +87,11 @@ name, a line that continues an override (led by `.`, `&.`, `&&`, `||`, `and`
 or `or`) and an override below other code: the parser does not read Ruby,
 and code above an override can make it text, a branch, or part of a
 multiple assignment that stores nil.
+The KLayout deck and the DRU generator both stop at a name that is no rule value
+(`ASM_B`) and at a negative number. The deck also stops at a value that is not a
+number, and names the adapter that set it.
 Overrides apply to both the KLayout deck and the KiCad DRU generator, provided
-the generator is invoked with `--interposer-adapter <name>`. Placement and
+the generator is invoked with `--interposer-adapter <id>`. Placement and
 packaging tools that read `config/rule_params.json` directly do not see an
 override, and may refuse an adapter that overrides a rule they place by.
 
@@ -96,16 +100,17 @@ override, and may refuse an adapter that overrides a rule they place by.
 - Declare rules. Rules belong exclusively to the ADK deck.
 - Declare or modify the chiplet boundary. It is injected by the ADK from the
   per-assembly boundary manifest (`config/schema/boundary_manifest.schema.json`),
-  not a layer adapters can touch. See `docs/layer_registry.md`.
+  not a layer adapters can touch.
 - Import other `.drc` files. Adapters are self-contained.
 
 ## Naming and selection
 
 Filename: `<basename>.drc`, where `<basename>` is the interposer's short name.
-That basename is what gets passed to `--interposer-adapter`; the runner resolves
-it against this directory, so `--interposer-adapter intm4tm2` loads
-`pdk_adapters/interposer/intm4tm2.drc`. An absolute path to a `.drc` is also
-accepted.
+An adapter is selected by its id, which a registry file maps to the `.drc`. The
+adapters of this repository are registered in `adk_registry.builtin.json` under
+their basename, so `--interposer-adapter intm4tm2` loads
+`pdk_adapters/interposer/intm4tm2.drc`. A path is refused. For an adapter of your
+own, see [An adapter outside this repository](../README.md#an-adapter-outside-this-repository).
 
 The shipped adapter is `intm4tm2` (IHP 130-nm IntM4TM2 aluminum BEOL
 interposer).
@@ -115,5 +120,5 @@ interposer).
 This directory covers the interposer axis only: *where* attachment lands. The
 optional interconnect adapter axis (`pdk_adapters/interconnect/`) layers the
 bump-to-bump *method* rules (pitch / spacing) on top. It is purely additive:
-with no interconnect adapter, behaviour is identical to the interposer-only
-path. See `docs/adapter_contract.md` for that axis.
+with no interconnect adapter and no per-method file the assembly rules run
+alone, and the report lists the bump rules as not checked. See `docs/adapter_contract.md` for that axis.
